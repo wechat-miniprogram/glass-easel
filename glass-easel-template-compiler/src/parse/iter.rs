@@ -72,13 +72,29 @@ macro_rules! iter {
                 let count = match &self.parent.kind {
                     ElementKind::Normal { children, .. }
                     | ElementKind::Pure { children, .. }
-                    | ElementKind::For { children, .. } => children.len(),
+                    | ElementKind::For { children, .. } => children.len().saturating_sub(self.cur),
                     ElementKind::If {
                         branches,
                         else_branch,
                     } => {
-                        branches.iter().map(|x| x.2.len()).sum::<usize>()
-                            + else_branch.iter().map(|x| x.1.len()).sum::<usize>()
+                        let mut count = 0;
+                        for (branch_index, (_, _, children)) in
+                            branches.iter().enumerate().skip(self.cur_branch)
+                        {
+                            count += if branch_index == self.cur_branch {
+                                children.len().saturating_sub(self.cur)
+                            } else {
+                                children.len()
+                            };
+                        }
+                        if let Some((_, children)) = else_branch {
+                            count += if self.cur_branch < branches.len() {
+                                children.len()
+                            } else {
+                                children.len().saturating_sub(self.cur)
+                            };
+                        }
+                        count
                     }
                     ElementKind::TemplateRef { .. }
                     | ElementKind::Include { .. }
