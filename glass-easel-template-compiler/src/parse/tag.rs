@@ -168,6 +168,10 @@ impl Template {
             })
     }
 
+    pub fn has_scripts(&self) -> bool {
+        !self.globals.scripts.is_empty()
+    }
+
     pub fn inline_script_module_names<'a>(&'a self) -> impl Iterator<Item = &'a str> {
         self.globals
             .scripts

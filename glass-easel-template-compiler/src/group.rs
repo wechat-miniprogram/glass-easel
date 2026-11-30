@@ -243,7 +243,7 @@ impl TmplGroup {
     /// Add a template into the group.
     pub fn add_tmpl(&mut self, path: &str, tmpl_str: &str) -> Vec<ParseError> {
         let (template, mut parse_state) = crate::parse::parse(path, tmpl_str);
-        if template.inline_script_module_names().next().is_some() {
+        if template.has_scripts() {
             self.has_scripts = true;
         }
         let ret = parse_state.take_warnings();
@@ -382,9 +382,10 @@ impl TmplGroup {
         module_name: &str,
         new_content: &str,
     ) -> Result<(), TmplError> {
-        Ok(self
-            .get_tree_mut(path)?
-            .set_inline_script_content(module_name, new_content))
+        self.get_tree_mut(path)?
+            .set_inline_script_content(module_name, new_content);
+        self.has_scripts = true;
+        Ok(())
     }
 
     /// Convert to WXML GenObject js string.
