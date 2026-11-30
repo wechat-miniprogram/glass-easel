@@ -3,7 +3,10 @@ use std::fmt::{Result as FmtResult, Write as FmtWrite};
 use super::stringifier::*;
 use crate::{
     escape::gen_lit_str_with_quotes,
-    parse::expr::{ArrayFieldKind, Expression, ObjectFieldKind},
+    parse::{
+        expr::{ArrayFieldKind, Expression, ObjectFieldKind},
+        TemplateStructure,
+    },
 };
 
 #[repr(u8)]
@@ -289,7 +292,28 @@ pub(super) fn expression_strigify_write<W: FmtWrite>(
             dot_location,
             field_location,
         } => {
+            let need_paren = matches!(
+                obj.as_ref(),
+                Expression::LitInt { .. } | Expression::LitFloat { .. }
+            );
+            let pos = obj.location_start();
+            if need_paren {
+                stringifier.write_token_state(
+                    "(",
+                    None,
+                    &(pos..pos),
+                    StringifierLineState::ParenStart,
+                )?;
+            }
             expression_strigify_write(obj, stringifier, ExpressionLevel::Member, filter)?;
+            if need_paren {
+                stringifier.write_token_state(
+                    ")",
+                    None,
+                    &(pos..pos),
+                    StringifierLineState::ParenEnd,
+                )?;
+            }
             stringifier.write_token_state(
                 ".",
                 None,
