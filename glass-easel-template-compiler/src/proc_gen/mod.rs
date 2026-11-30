@@ -19,6 +19,69 @@ const VAR_NAME_START_CHARS: [char; 52] = [
 ];
 const VAR_NAME_INDEX_PRESERVE: usize = 26; // 'A' ~ 'Z' are preserved
 
+/// Identifiers which must never be generated: all JavaScript keywords and reserved words,
+/// the literal values and the builtins which the generated code may reference.
+/// `UNALLOWED_VAR_IDS` holds the corresponding `var_id`s sorted by the generation order,
+/// so that skipping them while allocating only needs a cursor.
+#[rustfmt::skip]
+const UNALLOWED_VAR_NAMES: [&str; 86] = [
+    "Array", "BigInt", "Boolean", "Date", "Error", "Function", "Infinity", "JSON", "Map", "Math",
+    "NaN", "Number", "Object", "Promise", "Proxy", "RangeError", "Reflect", "RegExp", "Set",
+    "String", "Symbol", "TypeError", "WeakMap", "WeakSet", "arguments", "await", "break", "case",
+    "catch", "class", "console", "const", "continue", "debugger", "decodeURI", "default", "delete",
+    "do", "document", "else", "encodeURI", "enum", "eval", "export", "exports", "extends", "false",
+    "finally", "for", "function", "globalThis", "if", "implements", "import", "in", "instanceof",
+    "interface", "isFinite", "isNaN", "let", "module", "new", "null", "package", "parseFloat",
+    "parseInt", "private", "protected", "public", "require", "return", "static", "super", "switch",
+    "this", "throw", "true", "try", "typeof", "undefined", "var", "void", "while", "window", "with",
+    "yield",
+];
+
+const UNALLOWED_VAR_IDS: [u64; UNALLOWED_VAR_NAMES.len()] = sorted_var_ids(UNALLOWED_VAR_NAMES);
+
+const fn char_index(chars: &[char], c: char) -> u64 {
+    let mut index = 0;
+    while index < chars.len() {
+        if chars[index] == c {
+            return index as u64;
+        }
+        index += 1;
+    }
+    panic!("unexpected character in var name")
+}
+
+const fn var_id_of(name: &str) -> u64 {
+    let bytes = name.as_bytes();
+    let mut index = 1;
+    let mut var_id = char_index(&VAR_NAME_START_CHARS, bytes[0] as char);
+    let mut multiplier = VAR_NAME_START_CHARS.len() as u64;
+    while index < bytes.len() {
+        var_id += char_index(&VAR_NAME_CHARS, bytes[index] as char) * multiplier;
+        multiplier *= VAR_NAME_CHARS.len() as u64;
+        index += 1;
+    }
+    var_id
+}
+
+const fn sorted_var_ids<const N: usize>(names: [&str; N]) -> [u64; N] {
+    let mut ids = [0; N];
+    let mut index = 0;
+    while index < N {
+        ids[index] = var_id_of(names[index]);
+        index += 1;
+    }
+    let mut i = 1;
+    while i < N {
+        let mut j = i;
+        while j > 0 && ids[j - 1] > ids[j] {
+            ids.swap(j - 1, j);
+            j -= 1;
+        }
+        i += 1;
+    }
+    ids
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct JsIdent {
     name: String,
@@ -40,6 +103,7 @@ impl fmt::Display for JsIdent {
 struct JsBlockStat {
     need_stat_sep: bool,
     ident_id_inc: usize,
+    matched_unallowed_vars: usize,
     private_ident_id_inc: usize,
 }
 
@@ -48,6 +112,7 @@ impl JsBlockStat {
         Self {
             need_stat_sep: false,
             ident_id_inc: VAR_NAME_INDEX_PRESERVE,
+            matched_unallowed_vars: 0,
             private_ident_id_inc: 0,
         }
     }
@@ -56,12 +121,14 @@ impl JsBlockStat {
         Self {
             need_stat_sep: false,
             ident_id_inc: self.ident_id_inc,
+            matched_unallowed_vars: self.matched_unallowed_vars,
             private_ident_id_inc: self.private_ident_id_inc,
         }
     }
 
     fn align(&mut self, extended: &Self) {
         self.ident_id_inc = extended.ident_id_inc;
+        self.matched_unallowed_vars = extended.matched_unallowed_vars;
         self.private_ident_id_inc = extended.private_ident_id_inc;
     }
 }
@@ -181,10 +248,8 @@ impl<'a, W: fmt::Write> JsFunctionArgsAssigner<'a, W> {
 
     pub(crate) fn gen_ident(&mut self) -> JsIdent {
         let block = self.get_block_mut();
-        let var_id = block.ident_id_inc;
-        block.ident_id_inc += 1;
         JsIdent {
-            name: get_var_name(var_id),
+            name: get_var_name(alloc_var_id(block)),
         }
     }
 }
@@ -206,6 +271,22 @@ fn get_var_name(mut var_id: usize) -> String {
     var_name
 }
 
+fn alloc_var_id(block: &mut JsBlockStat) -> usize {
+    let mut var_id = block.ident_id_inc;
+    while let Some(&unallowed_var_id) = UNALLOWED_VAR_IDS.get(block.matched_unallowed_vars) {
+        if unallowed_var_id < var_id as u64 {
+            block.matched_unallowed_vars += 1;
+        } else if unallowed_var_id == var_id as u64 {
+            block.matched_unallowed_vars += 1;
+            var_id += 1;
+        } else {
+            break;
+        }
+    }
+    block.ident_id_inc = var_id + 1;
+    var_id
+}
+
 impl<'a, W: fmt::Write> JsFunctionScopeWriter<'a, W> {
     fn get_block(&self) -> &JsBlockStat {
         if self.block.is_some() {
@@ -225,10 +306,8 @@ impl<'a, W: fmt::Write> JsFunctionScopeWriter<'a, W> {
 
     pub(crate) fn gen_ident(&mut self) -> JsIdent {
         let block = self.get_block_mut();
-        let var_id = block.ident_id_inc;
-        block.ident_id_inc += 1;
         JsIdent {
-            name: get_var_name(var_id),
+            name: get_var_name(alloc_var_id(block)),
         }
     }
 
@@ -298,10 +377,8 @@ impl<'a, W: fmt::Write> JsFunctionScopeWriter<'a, W> {
 
     pub(crate) fn declare_var_on_top_scope(&mut self) -> Result<JsIdent, TmplError> {
         let block = &mut self.top_scope.block;
-        let var_id = block.ident_id_inc;
-        block.ident_id_inc += 1;
         let ident = JsIdent {
-            name: get_var_name(var_id),
+            name: get_var_name(alloc_var_id(block)),
         };
         self.top_scope.declare_on_top(&ident.name)?;
         Ok(ident)
@@ -312,9 +389,7 @@ impl<'a, W: fmt::Write> JsFunctionScopeWriter<'a, W> {
         init: impl FnOnce(&mut JsExprWriter<W>, JsIdent) -> Result<R, TmplError>,
     ) -> Result<R, TmplError> {
         let block = &mut self.top_scope.block;
-        let var_id = block.ident_id_inc;
-        block.ident_id_inc += 1;
-        let var_name = get_var_name(var_id);
+        let var_name = get_var_name(alloc_var_id(block));
         let ident = JsIdent {
             name: var_name.clone(),
         };
@@ -430,10 +505,8 @@ impl<'a, W: fmt::Write> JsExprWriter<'a, W> {
     #[allow(dead_code)]
     pub(crate) fn declare_var_on_top_scope(&mut self) -> Result<JsIdent, TmplError> {
         let block = &mut self.top_scope.block;
-        let var_id = block.ident_id_inc;
-        block.ident_id_inc += 1;
         let ident = JsIdent {
-            name: get_var_name(var_id),
+            name: get_var_name(alloc_var_id(block)),
         };
         self.top_scope.declare_on_top(&ident.name)?;
         Ok(ident)

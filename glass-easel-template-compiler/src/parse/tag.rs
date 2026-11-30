@@ -2900,10 +2900,7 @@ impl CustomAttribute {
                 let pos = ps.position();
                 loop {
                     let Some(peek) = ps.peek::<0>() else { break };
-                    if peek == '>'
-                        || Ident::is_start_char(peek)
-                        || super::is_invisible_char(peek)
-                    {
+                    if peek == '>' || Ident::is_start_char(peek) || super::is_invisible_char(peek) {
                         break;
                     }
                     ps.next();

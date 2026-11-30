@@ -377,7 +377,10 @@ impl<'s> ParseState<'s> {
             }
             self.cur_index += c.len_utf8();
             self.advance_char_position(c);
-            self.add_warning(ParseErrorKind::InvisibleCharacter, char_start..self.position());
+            self.add_warning(
+                ParseErrorKind::InvisibleCharacter,
+                char_start..self.position(),
+            );
         }
         start_pos.map(|x| x..self.position())
     }
@@ -612,7 +615,7 @@ impl ParseErrorKind {
             Self::IncompatibleWithStyleColonAttributes => {
                 "style data bindings are incompatible with `style:` attributes"
             }
-            Self::InvisibleCharacter => "this character is invisible", 
+            Self::InvisibleCharacter => "this character is invisible",
         }
     }
 
