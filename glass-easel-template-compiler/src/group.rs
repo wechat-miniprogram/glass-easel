@@ -579,7 +579,10 @@ impl TmplConvertedExpr {
             Some(token) => {
                 let line = token.get_src_line();
                 let col = token.get_src_col();
-                let len = token.get_name().map(|s| s.len() as u32).unwrap_or(0);
+                let len = token
+                    .get_name()
+                    .map(|s| s.encode_utf16().count() as u32)
+                    .unwrap_or(0);
                 Position {
                     line,
                     utf16_col: col + len,
@@ -605,7 +608,7 @@ impl TmplConvertedExpr {
                 continue;
             };
             let src_end_line = src_start_line;
-            let src_end_col = src_start_col + name.len() as u32;
+            let src_end_col = src_start_col + name.encode_utf16().count() as u32;
             if !(src_start_col..=src_end_col).contains(&pos.utf16_col) {
                 continue;
             }
