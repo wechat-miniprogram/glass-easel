@@ -539,3 +539,47 @@ pub(crate) enum ScopeVarLvaluePath {
         mod_name: String,
     },
 }
+
+#[cfg(test)]
+mod test {
+    use std::collections::HashSet;
+
+    use super::*;
+
+    fn alloc_name_from(var_id: usize) -> String {
+        let mut block = JsBlockStat::new();
+        block.ident_id_inc = var_id;
+        block.matched_unallowed_vars = 0;
+        get_var_name(alloc_var_id(&mut block))
+    }
+
+    #[test]
+    fn var_name_round_trip() {
+        for name in UNALLOWED_VAR_NAMES {
+            assert_eq!(get_var_name(var_id_of(name) as usize), name);
+        }
+        for var_id in [0, 25, 26, 51, 52, 63, 2218, 80561, 178875, 1_000_000] {
+            assert_eq!(var_id_of(&get_var_name(var_id)), var_id as u64);
+        }
+    }
+
+    #[test]
+    fn var_name_skips_unallowed() {
+        for name in UNALLOWED_VAR_NAMES {
+            let var_id = var_id_of(name) as usize;
+            assert_ne!(alloc_name_from(var_id), name, "{} is not skipped", name);
+        }
+    }
+
+    #[test]
+    fn var_name_allocation() {
+        let unallowed: HashSet<&str> = UNALLOWED_VAR_NAMES.iter().copied().collect();
+        let mut block = JsBlockStat::new();
+        let mut names = HashSet::new();
+        for _ in 0..300_000 {
+            let name = get_var_name(alloc_var_id(&mut block));
+            assert!(!unallowed.contains(name.as_str()), "{} is generated", name);
+            assert!(names.insert(name.clone()), "{} is duplicated", name);
+        }
+    }
+}

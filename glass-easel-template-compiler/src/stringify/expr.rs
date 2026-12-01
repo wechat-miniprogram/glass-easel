@@ -760,6 +760,24 @@ mod tests {
     }
 
     #[test]
+    fn static_member_on_number_literal() {
+        case(r#"{{ (1).toString() }}"#);
+        case(r#"{{ (1.5).toFixed(2) }}"#);
+        case(r#"{{ (0.5).toString() }}"#);
+        case(r#"{{ (0.0000001).toString() }}"#);
+        case(r#"{{ (1).toString().length }}"#);
+        case(r#"{{ (1).a.b }}"#);
+    }
+
+    #[test]
+    fn member_on_other_literals() {
+        case(r#"{{ "a".length }}"#);
+        case(r#"{{ [1].length }}"#);
+        case(r#"{{ { }.x }}"#);
+        case(r#"{{ 1[0] }}"#);
+    }
+
+    #[test]
     fn dynamic_member() {
         case(r#"{{ a[b] }}"#);
     }
