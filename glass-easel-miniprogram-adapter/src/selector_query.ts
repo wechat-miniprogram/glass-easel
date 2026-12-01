@@ -86,16 +86,17 @@ type ComputedStyleReader = (
 ) => void
 
 /** Computed styles live on the element in shadow/composed mode and on the context in DOM-like mode */
-const getComputedStyleReader = (elem: glassEasel.Element): ComputedStyleReader | null => {
+const getComputedStyleReader = (elem: glassEasel.Element): ComputedStyleReader => {
   const backendElement = elem.getBackendElement()
-  if (!backendElement) return null
-  const elementReader = (backendElement as glassEasel.backend.Element).getPartialComputedStyles
-  if (typeof elementReader === 'function')
-    return (properties, cb) => elementReader.call(backendElement, properties, cb)
+  if (backendElement) {
+    const elementReader = (backendElement as glassEasel.backend.Element).getPartialComputedStyles
+    if (typeof elementReader === 'function')
+      return (properties, cb) => elementReader.call(backendElement, properties, cb)
+  }
   const backendContext = elem.getBackendContext()
   const contextReader = (backendContext as glassEasel.domlikeBackend.Context | null)
     ?.getPartialComputedStyles
-  if (typeof contextReader === 'function') {
+  if (backendElement && typeof contextReader === 'function') {
     return (properties, cb) =>
       contextReader.call(
         backendContext,
@@ -104,7 +105,8 @@ const getComputedStyleReader = (elem: glassEasel.Element): ComputedStyleReader |
         cb,
       )
   }
-  return null
+  // no computed style support: answer with an empty list so every requested key is still written
+  return (_properties, cb) => cb({ properties: [] })
 }
 
 class NodesRef<S extends boolean> {
@@ -358,13 +360,11 @@ export class SelectorQuery {
                 },
                 async (done) => {
                   const { computedStyle } = fields
-                  const readComputedStyle = computedStyle?.length
-                    ? getComputedStyleReader(elem)
-                    : null
-                  if (!computedStyle?.length || !readComputedStyle) {
+                  if (!computedStyle?.length) {
                     done(undefined)
                     return
                   }
+                  const readComputedStyle = getComputedStyleReader(elem)
                   const styleRead = new Promise<{ name: string; value: string }[]>((resolve) => {
                     readComputedStyle(computedStyle.map(camelCaseToDash), ({ properties }) =>
                       resolve(properties),
