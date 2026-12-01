@@ -144,7 +144,13 @@ pub(super) fn expression_strigify_write<W: FmtWrite>(
             stringifier.write_token_state(&value, None, location, StringifierLineState::Normal)?;
         }
         Expression::LitFloat { value, location } => {
-            let value = value.to_string();
+            let value = if *value == f64::INFINITY {
+                "1e400".to_owned()
+            } else if *value == f64::NEG_INFINITY {
+                "-1e400".to_owned()
+            } else {
+                value.to_string()
+            };
             stringifier.write_token_state(&value, None, location, StringifierLineState::Normal)?;
         }
         Expression::LitBool { value, location } => {

@@ -508,7 +508,13 @@ impl Expression {
                 PathAnalysisState::NotInPath
             }
             Expression::LitFloat { value: x, .. } => {
-                write!(value, "{}", x)?;
+                if *x == f64::INFINITY {
+                    write!(value, "Infinity")?;
+                } else if *x == f64::NEG_INFINITY {
+                    write!(value, "-Infinity")?;
+                } else {
+                    write!(value, "{}", x)?;
+                }
                 PathAnalysisState::NotInPath
             }
             Expression::LitBool { value: x, .. } => {
