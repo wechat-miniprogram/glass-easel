@@ -243,7 +243,7 @@ impl TmplGroup {
     /// Add a template into the group.
     pub fn add_tmpl(&mut self, path: &str, tmpl_str: &str) -> Vec<ParseError> {
         let (template, mut parse_state) = crate::parse::parse(path, tmpl_str);
-        if template.inline_script_module_names().next().is_some() {
+        if template.has_scripts() {
             self.has_scripts = true;
         }
         let ret = parse_state.take_warnings();
@@ -382,9 +382,10 @@ impl TmplGroup {
         module_name: &str,
         new_content: &str,
     ) -> Result<(), TmplError> {
-        Ok(self
-            .get_tree_mut(path)?
-            .set_inline_script_content(module_name, new_content))
+        self.get_tree_mut(path)?
+            .set_inline_script_content(module_name, new_content);
+        self.has_scripts = true;
+        Ok(())
     }
 
     /// Convert to WXML GenObject js string.
@@ -578,7 +579,10 @@ impl TmplConvertedExpr {
             Some(token) => {
                 let line = token.get_src_line();
                 let col = token.get_src_col();
-                let len = token.get_name().map(|s| s.len() as u32).unwrap_or(0);
+                let len = token
+                    .get_name()
+                    .map(|s| s.encode_utf16().count() as u32)
+                    .unwrap_or(0);
                 Position {
                     line,
                     utf16_col: col + len,
@@ -604,7 +608,7 @@ impl TmplConvertedExpr {
                 continue;
             };
             let src_end_line = src_start_line;
-            let src_end_col = src_start_col + name.len() as u32;
+            let src_end_col = src_start_col + name.encode_utf16().count() as u32;
             if !(src_start_col..=src_end_col).contains(&pos.utf16_col) {
                 continue;
             }

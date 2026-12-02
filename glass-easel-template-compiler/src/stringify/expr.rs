@@ -3,7 +3,10 @@ use std::fmt::{Result as FmtResult, Write as FmtWrite};
 use super::stringifier::*;
 use crate::{
     escape::gen_lit_str_with_quotes,
-    parse::expr::{ArrayFieldKind, Expression, ObjectFieldKind},
+    parse::{
+        expr::{ArrayFieldKind, Expression, ObjectFieldKind},
+        TemplateStructure,
+    },
 };
 
 #[repr(u8)]
@@ -141,7 +144,13 @@ pub(super) fn expression_strigify_write<W: FmtWrite>(
             stringifier.write_token_state(&value, None, location, StringifierLineState::Normal)?;
         }
         Expression::LitFloat { value, location } => {
-            let value = value.to_string();
+            let value = if *value == f64::INFINITY {
+                "1e400".to_owned()
+            } else if *value == f64::NEG_INFINITY {
+                "-1e400".to_owned()
+            } else {
+                value.to_string()
+            };
             stringifier.write_token_state(&value, None, location, StringifierLineState::Normal)?;
         }
         Expression::LitBool { value, location } => {
@@ -289,7 +298,28 @@ pub(super) fn expression_strigify_write<W: FmtWrite>(
             dot_location,
             field_location,
         } => {
+            let need_paren = matches!(
+                obj.as_ref(),
+                Expression::LitInt { .. } | Expression::LitFloat { .. }
+            );
+            let pos = obj.location_start();
+            if need_paren {
+                stringifier.write_token_state(
+                    "(",
+                    None,
+                    &(pos..pos),
+                    StringifierLineState::ParenStart,
+                )?;
+            }
             expression_strigify_write(obj, stringifier, ExpressionLevel::Member, filter)?;
+            if need_paren {
+                stringifier.write_token_state(
+                    ")",
+                    None,
+                    &(pos..pos),
+                    StringifierLineState::ParenEnd,
+                )?;
+            }
             stringifier.write_token_state(
                 ".",
                 None,
@@ -727,6 +757,24 @@ mod tests {
     #[test]
     fn static_member() {
         case(r#"{{ a.b }}"#);
+    }
+
+    #[test]
+    fn static_member_on_number_literal() {
+        case(r#"{{ (1).toString() }}"#);
+        case(r#"{{ (1.5).toFixed(2) }}"#);
+        case(r#"{{ (0.5).toString() }}"#);
+        case(r#"{{ (0.0000001).toString() }}"#);
+        case(r#"{{ (1).toString().length }}"#);
+        case(r#"{{ (1).a.b }}"#);
+    }
+
+    #[test]
+    fn member_on_other_literals() {
+        case(r#"{{ "a".length }}"#);
+        case(r#"{{ [1].length }}"#);
+        case(r#"{{ { }.x }}"#);
+        case(r#"{{ 1[0] }}"#);
     }
 
     #[test]

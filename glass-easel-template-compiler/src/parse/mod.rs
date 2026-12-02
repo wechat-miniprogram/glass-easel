@@ -54,6 +54,16 @@ pub(crate) const fn is_template_whitespace(c: char) -> bool {
     }
 }
 
+/// Characters without any visual representation which are not accepted as
+/// whitespace by the template grammar (`C0`/`C1` control characters and the
+/// Unicode whitespace other than ASCII whitespace).
+///
+/// They are almost always typing mistakes (e.g. a full-width space from an IME),
+/// and are therefore consumed with a warning instead of being parsed as names.
+pub(crate) fn is_invisible_char(c: char) -> bool {
+    (c.is_control() || c.is_whitespace()) && !is_template_whitespace(c)
+}
+
 pub trait TemplateStructure {
     fn location(&self) -> Range<Position>;
 
@@ -321,6 +331,15 @@ impl<'s> ParseState<'s> {
         Some(ret)
     }
 
+    fn advance_char_position(&mut self, c: char) {
+        if c == '\n' {
+            self.line += 1;
+            self.utf16_col = 0;
+        } else {
+            self.utf16_col += c.encode_utf16(&mut [0; 2]).len() as u32;
+        }
+    }
+
     pub(crate) fn skip_whitespace(&mut self) -> Option<Range<Position>> {
         let mut start_pos = None;
         let s = self.cur_str();
@@ -335,13 +354,34 @@ impl<'s> ParseState<'s> {
             if start_pos.is_none() {
                 start_pos = Some(self.position());
             }
-            if c == '\n' {
-                self.line += 1;
-                self.utf16_col = 0;
-            } else {
-                self.utf16_col += c.encode_utf16(&mut [0; 2]).len() as u32;
-            }
+            self.advance_char_position(c);
         };
+        start_pos.map(|x| x..self.position())
+    }
+
+    /// Consumes invisible characters (see [`is_invisible_char`]) and reports a
+    /// warning on each of them.
+    ///
+    /// Unlike [`Self::skip_whitespace`] this never happens implicitly, so that
+    /// the grammar keeps treating them as unexpected characters; call it where a
+    /// failure to consume would leave the parser at the same position forever.
+    pub(crate) fn skip_invisible_chars(&mut self) -> Option<Range<Position>> {
+        let mut start_pos = None;
+        while let Some(c) = self.cur_str().chars().next() {
+            if !is_invisible_char(c) {
+                break;
+            }
+            let char_start = self.position();
+            if start_pos.is_none() {
+                start_pos = Some(char_start.clone());
+            }
+            self.cur_index += c.len_utf8();
+            self.advance_char_position(c);
+            self.add_warning(
+                ParseErrorKind::InvisibleCharacter,
+                char_start..self.position(),
+            );
+        }
         start_pos.map(|x| x..self.position())
     }
 
@@ -521,6 +561,7 @@ pub enum ParseErrorKind {
     InvalidInlineStyleString,
     DuplicatedStylePropertyNames,
     IncompatibleWithStyleColonAttributes,
+    InvisibleCharacter,
 }
 
 impl ParseErrorKind {
@@ -574,6 +615,7 @@ impl ParseErrorKind {
             Self::IncompatibleWithStyleColonAttributes => {
                 "style data bindings are incompatible with `style:` attributes"
             }
+            Self::InvisibleCharacter => "this character is invisible",
         }
     }
 
@@ -619,6 +661,7 @@ impl ParseErrorKind {
             Self::InvalidInlineStyleString => ParseErrorLevel::Error,
             Self::DuplicatedStylePropertyNames => ParseErrorLevel::Error,
             Self::IncompatibleWithStyleColonAttributes => ParseErrorLevel::Error,
+            Self::InvisibleCharacter => ParseErrorLevel::Warn,
         }
     }
 }

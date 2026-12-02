@@ -168,6 +168,10 @@ impl Template {
             })
     }
 
+    pub fn has_scripts(&self) -> bool {
+        !self.globals.scripts.is_empty()
+    }
+
     pub fn inline_script_module_names<'a>(&'a self) -> impl Iterator<Item = &'a str> {
         self.globals
             .scripts
@@ -1929,19 +1933,22 @@ impl Element {
                     AttrPrefixKind::Invalid(_) => {}
                 }
             } else {
+                ps.skip_invisible_chars();
                 let pos = ps.position();
                 loop {
                     let Some(peek) = ps.peek::<0>() else { break };
                     if peek == '/'
                         || peek == '>'
                         || Ident::is_start_char(peek)
-                        || char::is_whitespace(peek)
+                        || super::is_invisible_char(peek)
                     {
                         break;
                     }
                     ps.next();
                 }
-                ps.add_warning(ParseErrorKind::InvalidAttributeName, pos..ps.position());
+                if pos != ps.position() {
+                    ps.add_warning(ParseErrorKind::InvalidAttributeName, pos..ps.position());
+                }
             }
         }
 
@@ -2893,15 +2900,18 @@ impl CustomAttribute {
                     ret.push(attr);
                 }
             } else {
+                ps.skip_invisible_chars();
                 let pos = ps.position();
                 loop {
                     let Some(peek) = ps.peek::<0>() else { break };
-                    if peek == '>' || Ident::is_start_char(peek) || char::is_whitespace(peek) {
+                    if peek == '>' || Ident::is_start_char(peek) || super::is_invisible_char(peek) {
                         break;
                     }
                     ps.next();
                 }
-                ps.add_warning(ParseErrorKind::InvalidAttributeName, pos..ps.position());
+                if pos != ps.position() {
+                    ps.add_warning(ParseErrorKind::InvalidAttributeName, pos..ps.position());
+                }
             }
         }
         ret
@@ -3907,6 +3917,54 @@ mod test {
         case!("<div>&#x85;</div>", "<div>\u{85}</div>");
         case!("<div> &#x2028; </div>", "<div> \u{2028} </div>");
         case!("{{ '\t' }}", r#"{{"\t"}}"#);
+    }
+
+    #[test]
+    fn invisible_characters() {
+        case!(
+            "<div\u{3000}a=\"1\"/>",
+            r#"<div a="1"/>"#,
+            ParseErrorKind::InvisibleCharacter,
+            4..5
+        );
+        case!(
+            "<div a\u{3000}b=\"1\"/>",
+            r#"<div a b="1"/>"#,
+            ParseErrorKind::InvisibleCharacter,
+            6..7
+        );
+        case!(
+            "<div\u{00A0}/>",
+            r#"<div/>"#,
+            ParseErrorKind::InvisibleCharacter,
+            4..5
+        );
+        case!(
+            "<a\u{3000}",
+            r#"<a/>"#,
+            ParseErrorKind::InvisibleCharacter,
+            2..3,
+            ParseErrorKind::IncompleteTag,
+            0..1
+        );
+        case!(
+            "<!META\u{3000}>",
+            r#"<!META>"#,
+            ParseErrorKind::InvisibleCharacter,
+            6..7,
+            ParseErrorKind::UnknownMetaTag,
+            0..8
+        );
+        case!(
+            "<div\u{3000}a\u{3000}b=\"1\"/>",
+            r#"<div a b="1"/>"#,
+            ParseErrorKind::InvisibleCharacter,
+            4..5,
+            ParseErrorKind::InvisibleCharacter,
+            6..7
+        );
+        case!("<div a=\"\u{3000}\"/>", "<div a=\"\u{3000}\"/>");
+        case!("<div>\u{3000}</div>", "<div>\u{3000}</div>");
     }
 
     #[test]

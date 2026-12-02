@@ -6,6 +6,49 @@ use crate::binding_map::{BindingMapCollector, BindingMapKeys};
 
 use super::{ParseErrorKind, ParseState, Position, TemplateStructure};
 
+struct NumberAccumulator {
+    int: u128,
+    float: Option<f64>,
+}
+
+impl NumberAccumulator {
+    fn new() -> Self {
+        Self {
+            int: 0,
+            float: None,
+        }
+    }
+
+    fn push_digit(&mut self, digit: u32, radix: u32) {
+        if let Some(x) = self.float.as_mut() {
+            *x = *x * radix as f64 + digit as f64;
+            return;
+        }
+        match self
+            .int
+            .checked_mul(radix as u128)
+            .and_then(|x| x.checked_add(digit as u128))
+        {
+            Some(x) => self.int = x,
+            None => self.float = Some(self.int as f64 * radix as f64 + digit as f64),
+        }
+    }
+
+    fn into_expression(self, location: Range<Position>) -> Expression {
+        match self.float {
+            Some(value) => Expression::LitFloat { value, location },
+            None if self.int <= i64::MAX as u128 => Expression::LitInt {
+                value: self.int as i64,
+                location,
+            },
+            None => Expression::LitFloat {
+                value: self.int as f64,
+                location,
+            },
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum Expression {
@@ -748,10 +791,9 @@ impl Expression {
                 match ps.peek::<0>() {
                     Some(d) if ('0'..='7').contains(&d) => {
                         // parse as OCT
-                        let mut num = 0i64;
+                        let mut num = NumberAccumulator::new();
                         loop {
-                            let d = ps.next().unwrap() as i64 - '0' as i64;
-                            num = num * 8 + d;
+                            num.push_digit(ps.next().unwrap() as u32 - '0' as u32, 8);
                             let Some(peek) = ps.peek::<0>() else { break };
                             if !is_ident_char(peek) {
                                 break;
@@ -763,15 +805,12 @@ impl Expression {
                                 return None;
                             }
                         }
-                        return Some(Box::new(Expression::LitInt {
-                            value: num,
-                            location: pos..ps.position(),
-                        }));
+                        return Some(Box::new(num.into_expression(pos..ps.position())));
                     }
                     Some('x') => {
                         // parse as HEX
                         ps.next(); // 'x'
-                        let mut num = 0i64;
+                        let mut num = NumberAccumulator::new();
                         let peek = ps.peek::<0>()?;
                         if !('0'..='9').contains(&peek)
                             && !('a'..='z').contains(&peek)
@@ -803,7 +842,7 @@ impl Expression {
                                 'f' | 'F' => 15,
                                 _ => unreachable!(),
                             };
-                            num = num * 16 + d;
+                            num.push_digit(d, 16);
                             let Some(peek) = ps.peek::<0>() else { break };
                             if !is_ident_char(peek) {
                                 break;
@@ -818,10 +857,7 @@ impl Expression {
                                 return None;
                             }
                         }
-                        return Some(Box::new(Expression::LitInt {
-                            value: num,
-                            location: pos..ps.position(),
-                        }));
+                        return Some(Box::new(num.into_expression(pos..ps.position())));
                     }
                     Some('e') | Some('.') | Some('8') | Some('9') => {
                         // do nothing
@@ -842,7 +878,8 @@ impl Expression {
             }
 
             // parse as normal DEC
-            let mut int = Some(0);
+            let mut int = Some(0i64);
+            let mut saw_dot = false;
             loop {
                 let next = ps.next().unwrap();
                 if next == 'e' {
@@ -871,19 +908,23 @@ impl Expression {
                     break;
                 }
                 if next == '.' {
+                    saw_dot = true;
                     int = None;
                 } else {
                     // '0'..='9'
                     if let Some(x) = int.as_mut() {
                         let d = next as i64 - '0' as i64;
-                        *x = *x * 10 + d;
+                        match (*x).checked_mul(10).and_then(|x| x.checked_add(d)) {
+                            Some(v) => *x = v,
+                            None => int = None,
+                        }
                     }
                 }
                 let Some(peek) = ps.peek::<0>() else { break };
                 if !is_ident_char(peek) && peek != '.' {
                     break;
                 }
-                if ('0'..='9').contains(&peek) || (int.is_some() && peek == '.') || peek == 'e' {
+                if ('0'..='9').contains(&peek) || (!saw_dot && peek == '.') || peek == 'e' {
                     // empty
                 } else {
                     ps.add_warning_at_current_position(
@@ -1625,6 +1666,25 @@ mod test {
         case!(r#"{{ 1.2e1 }}"#, r#"{{12}}"#);
         case!(r#"{{ 1.2e01 }}"#, r#"{{12}}"#);
         case!(r#"{{ 1.2e-1 }}"#, r#"{{0.12}}"#);
+        case!(r#"{{ 1e400 }}"#, r#"{{1e400}}"#);
+        case!(r#"{{ -1e400 }}"#, r#"{{ -1e400}}"#);
+        case!(r#"{{ 9007199254740992e300 }}"#, r#"{{1e400}}"#);
+        case!(
+            r#"{{ 0xFFFFFFFFFFFFFFFFFF }}"#,
+            r#"{{4722366482869645000000}}"#
+        );
+        case!(
+            r#"{{ 077777777777777777777777777 }}"#,
+            r#"{{302231454903657300000000}}"#
+        );
+        case!(
+            r#"{{ 99999999999999999999 }}"#,
+            r#"{{100000000000000000000}}"#
+        );
+        case!(
+            r#"{{ 99999999999999999999.5 }}"#,
+            r#"{{100000000000000000000}}"#
+        );
     }
 
     #[test]
