@@ -168,9 +168,17 @@ impl<'s, 't, W: FmtWrite> StringifierBlock<'s, 't, W> {
         f(&mut b)
     }
 
-    fn write_indent(&mut self) -> FmtResult {
+    pub(super) fn write_indent(&mut self) -> FmtResult {
+        self.write_indent_at_level(self.indent_level)
+    }
+
+    pub(super) fn write_parent_indent(&mut self) -> FmtResult {
+        self.write_indent_at_level(self.indent_level.saturating_sub(1))
+    }
+
+    fn write_indent_at_level(&mut self, indent_level: u32) -> FmtResult {
         if !self.top.options.minimize {
-            for _ in 0..self.indent_level {
+            for _ in 0..indent_level {
                 if self.top.options.use_tab_character {
                     self.top.write_str("\t")?;
                 } else {
@@ -183,22 +191,31 @@ impl<'s, 't, W: FmtWrite> StringifierBlock<'s, 't, W> {
         Ok(())
     }
 
+    pub(super) fn write_inline(
+        &mut self,
+        f: impl FnOnce(&mut StringifierLine<'s, 't, '_, W>) -> FmtResult,
+    ) -> FmtResult {
+        let mut b = StringifierLine {
+            block: self,
+            state: StringifierLineState::LineStart,
+        };
+        f(&mut b)
+    }
+
+    pub(super) fn write_line_break(&mut self) -> FmtResult {
+        if !self.top.options.minimize {
+            self.top.write_str("\n")?;
+        }
+        Ok(())
+    }
+
     pub(super) fn write_line(
         &mut self,
         f: impl FnOnce(&mut StringifierLine<'s, 't, '_, W>) -> FmtResult,
     ) -> FmtResult {
         self.write_indent()?;
-        {
-            let mut b = StringifierLine {
-                block: self,
-                state: StringifierLineState::LineStart,
-            };
-            f(&mut b)?;
-        }
-        if !self.top.options.minimize {
-            self.top.write_str("\n")?;
-        }
-        Ok(())
+        self.write_inline(f)?;
+        self.write_line_break()
     }
 
     pub(super) fn empty_seperation_line(&mut self) -> FmtResult {
@@ -379,12 +396,19 @@ impl<'s, 't, 'u, W: FmtWrite> StringifierLine<'s, 't, 'u, W> {
         &mut self,
         f: impl FnOnce(&mut StringifierBlock<W>) -> FmtResult,
     ) -> FmtResult {
-        if !self.block.top.options.minimize {
-            self.write_str("\n")?;
-        }
-        self.block.write_sub_block(f)?;
+        self.block.write_line_break()?;
+        self.write_sub_block_without_surrounding_linebreaks(f)?;
         self.block.write_indent()?;
         self.state = StringifierLineState::LineStart;
+        Ok(())
+    }
+
+    pub(super) fn write_sub_block_without_surrounding_linebreaks(
+        &mut self,
+        f: impl FnOnce(&mut StringifierBlock<W>) -> FmtResult,
+    ) -> FmtResult {
+        self.block.write_sub_block(f)?;
+        self.state = StringifierLineState::Normal;
         Ok(())
     }
 

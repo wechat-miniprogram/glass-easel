@@ -1283,31 +1283,32 @@ impl Expression {
                 part(value, location.clone())?;
                 Ok(())
             }
-            Expression::Plus {
-                left,
-                right,
-                location: _,
-            } => {
-                let split = if let Expression::ToStringWithoutUndefined { .. }
-                | Expression::LitStr { .. } = &**left
-                {
-                    true
-                } else if let Expression::ToStringWithoutUndefined { .. }
-                | Expression::LitStr { .. } = &**right
-                {
-                    true
-                } else {
-                    false
-                };
-                if split {
-                    left.for_each_static_or_dynamic_part_rec(part)?;
-                    right.for_each_static_or_dynamic_part_rec(part)?;
-                } else {
-                    part(self, self.location())?;
-                }
-                Ok(())
+            Expression::Plus { left, right, .. } if self.has_multiple_static_or_dynamic_parts() => {
+                left.for_each_static_or_dynamic_part_rec(part)?;
+                right.for_each_static_or_dynamic_part_rec(part)
             }
             _ => part(self, self.location()),
+        }
+    }
+
+    pub(crate) fn first_static_or_dynamic_part(&self) -> &Self {
+        self.edge_static_or_dynamic_part(false)
+    }
+
+    pub(crate) fn last_static_or_dynamic_part(&self) -> &Self {
+        self.edge_static_or_dynamic_part(true)
+    }
+
+    fn edge_static_or_dynamic_part(&self, from_end: bool) -> &Self {
+        let mut part = self;
+        loop {
+            match part {
+                Self::Plus { left, right, .. } if part.has_multiple_static_or_dynamic_parts() => {
+                    part = if from_end { right } else { left };
+                }
+                Self::ToStringWithoutUndefined { value, .. } => return value,
+                _ => return part,
+            }
         }
     }
 
