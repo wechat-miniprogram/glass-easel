@@ -260,7 +260,7 @@ fn children_stringify_write<'s, 't, W: FmtWrite>(
             }
 
             // write an empty line if there is line gap in the source code
-            if !minimize
+            if !leading_line_break
                 && item
                     .location_start()
                     .line
@@ -1399,6 +1399,20 @@ mod test {
         assert_eq!(
             stringify(src),
             "<div>\n    <span />\n    <!----> text \n </div>\n",
+        );
+    }
+
+    #[test]
+    fn complex_text_node_with_line_breaks() {
+        let src = "<div />\n<div> \n 1 \n {{a}} \n 2 \n <span/> </div>\n<div />";
+        assert_eq!(
+            stringify(src),
+            "<div />\n<div> \n 1 \n {{ a }} \n 2 \n <span />\n</div>\n<div />\n",
+        );
+        let src = "<div />\n<div> <span/> \n 3 \n {{a}} \n 4 \n </div>\n<div />";
+        assert_eq!(
+            stringify(src),
+            "<div />\n<div>\n    <span /> \n 3 \n {{ a }} \n 4 \n </div>\n<div />\n",
         );
     }
 
