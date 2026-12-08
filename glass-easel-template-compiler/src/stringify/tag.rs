@@ -1,6 +1,6 @@
 use std::{
     borrow::Cow,
-    fmt::{Result as FmtResult, Write as FmtWrite},
+    fmt::{Error as FmtError, Result as FmtResult, Write as FmtWrite},
     ops::Range,
 };
 
@@ -149,7 +149,8 @@ impl Stringify for Template {
                     Ok(())
                 })?;
             }
-            if stringifier.current_position().line_col_utf16() == (0, 0)
+            let after_globals = stringifier.current_position().line_col_utf16() != (0, 0);
+            if !after_globals
                 && is_children_single_text(&self.content, !stringifier.minimize()).is_some()
             {
                 stringifier.write_line(|stringifier| {
@@ -160,13 +161,12 @@ impl Stringify for Template {
                         stringifier,
                     )
                 })?;
-            } else if self.content.len() > 0 {
-                stringifier.empty_seperation_line()?;
+            } else if let (Some(first), Some(last)) = (self.content.first(), self.content.last()) {
                 children_stringify_write(
                     &self.content,
-                    self.content.first().unwrap().location_end(),
-                    self.content.last().unwrap().location_start(),
-                    false,
+                    first.location_end(),
+                    last.location_start(),
+                    ChildrenStringifyWriteState::TopLevel { after_globals },
                     stringifier,
                 )?;
             }
@@ -240,100 +240,152 @@ fn text_node_post_line_break(node: &Node) -> bool {
         .any(|ch| ch == '\n')
 }
 
+enum ChildrenStringifyWriteState {
+    TopLevel { after_globals: bool },
+    SubScopeStart,
+    AfterTextNode { post_line_break: bool },
+    AfterComment,
+    AfterTag,
+}
+
+enum LineIndent {
+    Current,
+    Parent,
+    None,
+}
+
+impl ChildrenStringifyWriteState {
+    fn finish_line<W: FmtWrite>(
+        &self,
+        stringifier: &mut StringifierBlock<'_, '_, W>,
+    ) -> Result<bool, FmtError> {
+        if let Self::AfterTextNode { post_line_break } = self {
+            if *post_line_break {
+                return Ok(false);
+            }
+            stringifier.write_inline(|line| line.write_str("<!---->"))?;
+        }
+        stringifier.write_line_break()?;
+        Ok(true)
+    }
+
+    fn start_new_line<W: FmtWrite>(
+        &self,
+        source_line_gap: u32,
+        indent: LineIndent,
+        stringifier: &mut StringifierBlock<'_, '_, W>,
+    ) -> FmtResult {
+        let needs_indent = self.finish_line(stringifier)?;
+        if source_line_gap > 1 {
+            stringifier.empty_seperation_line()?;
+        }
+        if needs_indent {
+            match indent {
+                LineIndent::Current => stringifier.write_indent()?,
+                LineIndent::Parent => stringifier.write_parent_indent()?,
+                LineIndent::None => {}
+            }
+        }
+        Ok(())
+    }
+}
+
 fn children_stringify_write<'s, 't, W: FmtWrite>(
     children: &[Node],
     parent_start: Position,
     parent_end: Position,
-    in_sub_block: bool,
+    mut state: ChildrenStringifyWriteState,
     stringifier: &mut StringifierBlock<'s, 't, W>,
 ) -> FmtResult {
-    let minimize = stringifier.minimize();
-    let mut last_end_position = parent_start;
-    let mut needs_indent = true;
-    let mut after_opening_tag = in_sub_block;
-    let mut item_iter = children.iter().peekable();
-    while let Some(item) = item_iter.next() {
-        stringifier.new_scope_space(|stringifier| {
-            let leading_line_break = !minimize && text_node_pre_line_break(item);
-            if after_opening_tag && !leading_line_break {
-                stringifier.write_line_break()?;
-            }
-
-            // write an empty line if there is line gap in the source code
-            if !leading_line_break
-                && item
-                    .location_start()
-                    .line
-                    .saturating_sub(last_end_position.line)
-                    > 1
-            {
-                stringifier.empty_seperation_line()?;
-            }
-
-            if needs_indent && !leading_line_break {
-                stringifier.write_indent()?;
-            }
-            stringifier.write_inline(|stringifier| {
-                if !minimize && !leading_line_break && matches!(item, Node::Text(_)) {
-                    stringifier.write_str("<!---->")?;
+    let write_child = |item: &Node, text_marker: bool, block: &mut StringifierBlock<'s, 't, W>| {
+        block.new_scope_space(|block| {
+            block.write_inline(|line| {
+                if text_marker {
+                    line.write_str("<!---->")?;
                 }
-
-                // write the text node it self
-                item.stringify_write(stringifier)?;
-
-                if !minimize {
-                    let mut end_item = item;
-                    while let Some(peek) = item_iter.peek() {
-                        match peek {
-                            // if the next node is text node and current node is text node or comment,
-                            // or it is a text node with line break at the start of the text,
-                            // write the next node and proceed.
-                            Node::Text(_)
-                                if matches!(end_item, Node::Text(_) | Node::Comment(_))
-                                    || text_node_pre_line_break(peek) => {}
-                            
-                            // if the next node is comment in current line,
-                            // write it and proceed.
-                            Node::Comment(comment)
-                                if comment.location.start.line == end_item.location_end().line =>
-                            {
-                                if !matches!(end_item, Node::Text(_)) {
-                                    stringifier.write_str(" ")?;
-                                }
-                            }
-
-                            // end this line otherwise.
-                            _ => break,
-                        }
-                        end_item = item_iter.next().unwrap();
-                        end_item.stringify_write(stringifier)?;
-                    }
-
-                    needs_indent = !text_node_post_line_break(end_item);
-                    if needs_indent && matches!(end_item, Node::Text(_)) {
-                        stringifier.write_str("<!---->")?;
-                    }
-                    last_end_position = end_item.location_end();
-                }
-                Ok(())
-            })?;
-            if needs_indent {
-                stringifier.write_line_break()?;
-            }
-            Ok(())
-        })?;
-        after_opening_tag = false;
+                line.inline(item)
+            })
+        })
+    };
+    if stringifier.minimize() {
+        return children
+            .iter()
+            .try_for_each(|item| write_child(item, false, stringifier));
+    }
+    if children.is_empty() {
+        return Ok(());
     }
 
-    if !minimize {
-        if parent_end.line.saturating_sub(last_end_position.line) > 1 {
-            stringifier.empty_seperation_line()?;
+    use ChildrenStringifyWriteState as State;
+
+    let in_sub_block = matches!(state, State::SubScopeStart);
+    if matches!(
+        state,
+        State::TopLevel {
+            after_globals: true
         }
-        if in_sub_block && needs_indent {
-            stringifier.write_parent_indent()?;
-        }
+    ) {
+        stringifier.empty_seperation_line()?;
     }
-    Ok(())
+
+    let mut last_end_line = parent_start.line;
+    for item in children {
+        let start_line = item.location_start().line;
+        let source_line_gap = start_line.saturating_sub(last_end_line);
+        let text_marker = match item {
+            Node::Text(_) => match &state {
+                State::TopLevel { after_globals } => {
+                    // Keep the blank line after the globals out of the text node.
+                    *after_globals || !text_node_pre_line_break(item)
+                }
+                State::AfterTextNode { .. } | State::AfterComment => false,
+                State::SubScopeStart | State::AfterTag if text_node_pre_line_break(item) => false,
+                State::SubScopeStart | State::AfterTag => {
+                    state.start_new_line(source_line_gap, LineIndent::Current, stringifier)?;
+                    true
+                }
+            },
+            Node::Comment(_) => {
+                let same_source_line = start_line == last_end_line;
+                match &state {
+                    State::TopLevel { .. } => {}
+                    State::AfterTextNode { .. } if same_source_line => {}
+                    State::AfterComment | State::AfterTag if same_source_line => {
+                        stringifier.write_inline(|line| line.write_str(" "))?;
+                    }
+                    _ => state.start_new_line(source_line_gap, LineIndent::Current, stringifier)?,
+                }
+                false
+            }
+            Node::Element(_) | Node::UnknownMetaTag(_) => {
+                if !matches!(state, State::TopLevel { .. }) {
+                    state.start_new_line(source_line_gap, LineIndent::Current, stringifier)?;
+                }
+                false
+            }
+        };
+
+        write_child(item, text_marker, stringifier)?;
+        last_end_line = item.location_end().line;
+        state = match item {
+            Node::Text(_) => State::AfterTextNode {
+                post_line_break: text_node_post_line_break(item),
+            },
+            Node::Comment(_) => State::AfterComment,
+            Node::Element(_) | Node::UnknownMetaTag(_) => State::AfterTag,
+        };
+    }
+
+    let end_indent = if in_sub_block {
+        LineIndent::Parent
+    } else {
+        LineIndent::None
+    };
+    state.start_new_line(
+        parent_end.line.saturating_sub(last_end_line),
+        end_indent,
+        stringifier,
+    )
 }
 
 impl StringifyLine for Node {
@@ -385,7 +437,13 @@ fn children_inline_stringify_write<'s, 't, 'u, W: FmtWrite>(
         value.stringify_write(stringifier)
     } else {
         stringifier.write_sub_block_without_surrounding_linebreaks(|stringifier| {
-            children_stringify_write(children, parent_start, parent_end, true, stringifier)
+            children_stringify_write(
+                children,
+                parent_start,
+                parent_end,
+                ChildrenStringifyWriteState::SubScopeStart,
+                stringifier,
+            )
         })
     }
 }
@@ -1413,6 +1471,24 @@ mod test {
         assert_eq!(
             stringify(src),
             "<div />\n<div>\n    <span /> \n 3 \n {{ a }} \n 4 \n </div>\n<div />\n",
+        );
+    }
+
+    #[test]
+    fn globals_before_text() {
+        let src = "<template name=\"a\" /> <wxs module=\"a\" /> \n text \n {{a}}";
+        assert_eq!(
+            stringify(src),
+            "<wxs module=\"a\" />\n\n<template name=\"a\" />\n\n<!----> \n text \n {{ a }}<!---->\n",
+        );
+    }
+
+    #[test]
+    fn globals_before_element() {
+        let src = "<template name=\"a1\" /> <wxs module=\"a\" /> <template name=\"a2\" /> <view />";
+        assert_eq!(
+            stringify(src),
+            "<wxs module=\"a\" />\n\n<template name=\"a1\" />\n\n<template name=\"a2\" />\n\n<view />\n",
         );
     }
 
