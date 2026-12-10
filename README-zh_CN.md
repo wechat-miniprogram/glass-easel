@@ -39,7 +39,7 @@ glass-easel 采用单组件节点树更新算法（大体上沿用了旧版小�
 
 [glass-easel-stylesheet-compiler](./glass-easel-stylesheet-compiler) 是样式表编译器，它将 WXSS 语法的样式表编译成 CSS 代码。如果项目中用到了部分样式特性，就需要用到它。
 
-需要注意的是，上述两个 compiler 是使用 rust 语言编写的。若尝试自行编译这两个模块，需要安装 [rust](https://www.rust-lang.org/) 和 [wasm-pack](https://rustwasm.github.io/wasm-pack/) 。
+需要注意的是，上述两个 compiler 是使用 rust 语言编写的。若尝试自行编译这两个模块，需要安装 [rust](https://www.rust-lang.org/) 和 [wasm-pack](https://wasm-bindgen.github.io/wasm-pack/) 。
 
 | 子模块名                               | 编程语言   | 说明                                                             | 包                   |
 | -------------------------------------- | ---------- | ---------------------------------------------------------------- | ------------------------- |
