@@ -1,6 +1,6 @@
 use std::{
     borrow::Cow,
-    fmt::{Result as FmtResult, Write as FmtWrite},
+    fmt::{Error as FmtError, Result as FmtResult, Write as FmtWrite},
     ops::Range,
 };
 
@@ -8,9 +8,10 @@ use compact_str::CompactString;
 
 use super::stringifier::*;
 use crate::{
-    escape::{camel_to_dash, escape_html_body, gen_lit_str_with_quotes},
+    escape::{camel_to_dash, escape_html_body},
     parse::{
         expr::Expression,
+        is_template_whitespace,
         tag::{
             ClassAttribute, CommonElementAttributes, Element, ElementKind, Ident, Node,
             NormalAttributePrefix, Script, StaticAttribute, StrName, StyleAttribute, Value,
@@ -116,7 +117,7 @@ impl Stringify for Template {
                     stringifier.write_token("name", None, &t.name_location)?;
                     stringifier.write_str(r#"="#)?;
                     stringifier.write_str_name_quoted(&t.name)?;
-                    if !t.content.is_empty() {
+                    if !is_children_empty(&t.content, !stringifier.minimize()) {
                         stringifier.write_str(r#">"#)?;
                         children_inline_stringify_write(
                             &t.content,
@@ -149,23 +150,18 @@ impl Stringify for Template {
                     Ok(())
                 })?;
             }
-            if stringifier.current_position().line_col_utf16() == (0, 0)
-                && is_children_single_text(&self.content, !stringifier.minimize()).is_some()
-            {
-                stringifier.write_line(|stringifier| {
-                    children_inline_stringify_write(
-                        &self.content,
-                        self.content.first().unwrap().location_end(),
-                        self.content.last().unwrap().location_start(),
-                        stringifier,
-                    )
-                })?;
-            } else if self.content.len() > 0 {
-                stringifier.empty_seperation_line()?;
+            let after_globals = stringifier.current_position().line_col_utf16() != (0, 0);
+            if !after_globals {
+                if let [Node::Text(value)] = self.content.as_slice() {
+                    return stringifier.write_inline(|line| line.inline(value));
+                }
+            }
+            if let (Some(first), Some(last)) = (self.content.first(), self.content.last()) {
                 children_stringify_write(
                     &self.content,
-                    self.content.first().unwrap().location_end(),
-                    self.content.last().unwrap().location_start(),
+                    first.location_end(),
+                    last.location_start(),
+                    ChildrenStringifyWriteState::TopLevel { after_globals },
                     stringifier,
                 )?;
             }
@@ -174,84 +170,195 @@ impl Stringify for Template {
     }
 }
 
+fn part_as_static_text(
+    part: &Expression,
+    is_single_binding: bool,
+) -> Option<(&str, &Range<Position>)> {
+    let (part, is_dynamic) = match part {
+        Expression::ToStringWithoutUndefined { value, .. } => (&**value, true),
+        _ => (part, is_single_binding),
+    };
+    let Expression::LitStr { value, location } = part else {
+        return None;
+    };
+    if is_dynamic && !value.is_empty() && value.chars().all(char::is_whitespace) {
+        return None;
+    }
+    Some((value, location))
+}
+
+fn text_edge_static_text(text: &Value, edge_part: impl FnOnce(&Expression) -> &Expression) -> &str {
+    match text {
+        Value::Static { value, .. } => value,
+        Value::Dynamic { expression, .. } => {
+            let is_single_binding = !expression.has_multiple_static_or_dynamic_parts();
+            part_as_static_text(edge_part(expression), is_single_binding)
+                .map(|(text, _)| text)
+                .unwrap_or_default()
+        }
+    }
+}
+
+fn text_pre_line_break(text: &Value) -> bool {
+    text_edge_static_text(text, Expression::first_static_or_dynamic_part)
+        .chars()
+        .take_while(|ch| is_template_whitespace(*ch))
+        .any(|ch| ch == '\n')
+}
+
+fn text_post_line_break(text: &Value) -> bool {
+    text_edge_static_text(text, Expression::last_static_or_dynamic_part)
+        .chars()
+        .rev()
+        .take_while(|ch| is_template_whitespace(*ch))
+        .any(|ch| ch == '\n')
+}
+
+enum ChildrenStringifyWriteState {
+    TopLevel { after_globals: bool },
+    SubScopeStart,
+    AfterTextNode { post_line_break: bool },
+    AfterComment,
+    AfterTag,
+}
+
+enum LineIndent {
+    Current,
+    Parent,
+    None,
+}
+
+impl ChildrenStringifyWriteState {
+    fn finish_line<W: FmtWrite>(
+        &self,
+        stringifier: &mut StringifierBlock<'_, '_, W>,
+    ) -> Result<bool, FmtError> {
+        if let Self::AfterTextNode { post_line_break } = self {
+            if *post_line_break {
+                return Ok(false);
+            }
+            stringifier.write_inline(|line| line.write_str("<!---->"))?;
+        }
+        stringifier.write_line_break()?;
+        Ok(true)
+    }
+
+    fn start_new_line<W: FmtWrite>(
+        &self,
+        source_line_gap: u32,
+        indent: LineIndent,
+        stringifier: &mut StringifierBlock<'_, '_, W>,
+    ) -> FmtResult {
+        if self.finish_line(stringifier)? {
+            if source_line_gap > 1 {
+                stringifier.empty_seperation_line()?;
+            }
+            match indent {
+                LineIndent::Current => stringifier.write_indent()?,
+                LineIndent::Parent => stringifier.write_parent_indent()?,
+                LineIndent::None => {}
+            }
+        }
+        Ok(())
+    }
+}
+
 fn children_stringify_write<'s, 't, W: FmtWrite>(
     children: &[Node],
     parent_start: Position,
     parent_end: Position,
+    mut state: ChildrenStringifyWriteState,
     stringifier: &mut StringifierBlock<'s, 't, W>,
 ) -> FmtResult {
-    let mut last_end_position = parent_start;
-    let mut item_iter = children.iter().peekable();
-    while let Some(item) = item_iter.next() {
-        stringifier.new_scope_space(|stringifier| {
-            // write an empty line if there is line gap in the source code
-            if !stringifier.minimize() {
-                if item
-                    .location_start()
-                    .line
-                    .saturating_sub(last_end_position.line)
-                    > 1
-                {
-                    stringifier.empty_seperation_line()?;
+    let write_child = |item: &Node, text_marker: bool, block: &mut StringifierBlock<'s, 't, W>| {
+        block.new_scope_space(|block| {
+            block.write_inline(|line| {
+                if text_marker {
+                    line.write_str("<!---->")?;
                 }
-            }
-
-            stringifier.write_line(|stringifier| {
-                // for text node, write an empty comment
-                if !stringifier.minimize() {
-                    if let Node::Text(_) = item {
-                        stringifier.write_str("<!---->")?;
-                    }
-                }
-
-                // write the text node it self
-                item.stringify_write(stringifier)?;
-
-                // write following text nodes and comments in the same line
-                if !stringifier.minimize() {
-                    let mut end_item = item;
-                    while let Some(peek) = item_iter.peek() {
-                        // for text nodes, write it
-                        if let Node::Text(_) = peek {
-                            end_item = item_iter.next().unwrap();
-                            end_item.stringify_write(stringifier)?;
-                            continue;
-                        }
-
-                        // for comments in the same line, write it
-                        if let Node::Comment(comment) = peek {
-                            if comment.location.start.line == end_item.location_end().line {
-                                if let Node::Text(_) = end_item {
-                                    // empty
-                                } else {
-                                    stringifier.write_str(r#" "#)?;
-                                }
-                                end_item = item_iter.next().unwrap();
-                                end_item.stringify_write(stringifier)?;
-                                continue;
-                            }
-                        }
-
-                        break;
-                    }
-
-                    // if ends with text node, write an empty comment
-                    if let Node::Text(_) = end_item {
-                        stringifier.write_str("<!---->")?;
-                    }
-                    last_end_position = end_item.location_end();
-                }
-                Ok(())
+                line.inline(item)
             })
-        })?;
+        })
+    };
+    if stringifier.minimize() {
+        return children
+            .iter()
+            .try_for_each(|item| write_child(item, false, stringifier));
+    }
+    if children.is_empty() {
+        return Ok(());
     }
 
-    if !stringifier.minimize() {
-        if parent_end.line.saturating_sub(last_end_position.line) > 1 {
-            stringifier.empty_seperation_line()?;
+    use ChildrenStringifyWriteState as State;
+
+    let in_sub_block = matches!(state, State::SubScopeStart);
+    if matches!(
+        state,
+        State::TopLevel {
+            after_globals: true
         }
+    ) {
+        stringifier.empty_seperation_line()?;
     }
-    Ok(())
+
+    let mut last_end_line = parent_start.line;
+    for item in children {
+        let start_line = item.location_start().line;
+        let source_line_gap = start_line.saturating_sub(last_end_line);
+        let text_marker = match item {
+            Node::Text(value) => match &state {
+                State::TopLevel { after_globals } => {
+                    // Keep the blank line after the globals out of the text node.
+                    *after_globals || !text_pre_line_break(value)
+                }
+                State::AfterTextNode { .. } | State::AfterComment => false,
+                State::SubScopeStart | State::AfterTag if text_pre_line_break(value) => false,
+                State::SubScopeStart | State::AfterTag => {
+                    state.start_new_line(source_line_gap, LineIndent::Current, stringifier)?;
+                    true
+                }
+            },
+            Node::Comment(_) => {
+                let same_source_line = start_line == last_end_line;
+                match &state {
+                    State::TopLevel { .. } => {}
+                    State::AfterTextNode { .. } if same_source_line => {}
+                    State::AfterComment | State::AfterTag if same_source_line => {
+                        stringifier.write_inline(|line| line.write_str(" "))?;
+                    }
+                    _ => state.start_new_line(source_line_gap, LineIndent::Current, stringifier)?,
+                }
+                false
+            }
+            Node::Element(_) | Node::UnknownMetaTag(_) => {
+                if !matches!(state, State::TopLevel { .. }) {
+                    state.start_new_line(source_line_gap, LineIndent::Current, stringifier)?;
+                }
+                false
+            }
+        };
+
+        write_child(item, text_marker, stringifier)?;
+        last_end_line = item.location_end().line;
+        state = match item {
+            Node::Text(value) => State::AfterTextNode {
+                post_line_break: text_post_line_break(value),
+            },
+            Node::Comment(_) => State::AfterComment,
+            Node::Element(_) | Node::UnknownMetaTag(_) => State::AfterTag,
+        };
+    }
+
+    let end_indent = if in_sub_block {
+        LineIndent::Parent
+    } else {
+        LineIndent::None
+    };
+    state.start_new_line(
+        parent_end.line.saturating_sub(last_end_line),
+        end_indent,
+        stringifier,
+    )
 }
 
 impl StringifyLine for Node {
@@ -300,12 +407,19 @@ fn children_inline_stringify_write<'s, 't, 'u, W: FmtWrite>(
     stringifier: &mut StringifierLine<'s, 't, 'u, W>,
 ) -> FmtResult {
     if let Some(value) = is_children_single_text(children, !stringifier.minimize()) {
-        value.stringify_write(stringifier)
-    } else {
-        stringifier.write_sub_block(|stringifier| {
-            children_stringify_write(children, parent_start, parent_end, stringifier)
-        })
+        if stringifier.minimize() || (!text_pre_line_break(value) && !text_post_line_break(value)) {
+            return value.stringify_write(stringifier);
+        }
     }
+    stringifier.write_sub_block_without_surrounding_linebreaks(|stringifier| {
+        children_stringify_write(
+            children,
+            parent_start,
+            parent_end,
+            ChildrenStringifyWriteState::SubScopeStart,
+            stringifier,
+        )
+    })
 }
 
 fn is_children_empty(children: &[Node], preserve_comment: bool) -> bool {
@@ -1162,108 +1276,38 @@ impl StringifyLine for Value {
         &self,
         stringifier: &mut StringifierLine<'s, 't, 'u, W>,
     ) -> FmtResult {
-        let write_static_as_dynamic = |x: &str, location, stringifier: &mut StringifierLine<W>| {
-            stringifier.write_token_state(
-                "{{",
-                None,
-                location,
-                StringifierLineState::DoubleBraceStart,
-            )?;
-            let quoted =
-                gen_lit_str_with_quotes(x, stringifier.options().expression_string_single_quote);
-            stringifier.write_token_state(
-                &format!(r#"{}"#, quoted),
-                None,
-                location,
-                StringifierLineState::Normal,
-            )?;
-            stringifier.write_token_state(
-                "}}",
-                None,
-                location,
-                StringifierLineState::DoubleBraceEnd,
-            )?;
-            Ok(())
-        };
         match self {
             Self::Static { value, location } => {
-                if !value.is_empty()
-                    && value
-                        .chars()
-                        .find(|x| !crate::parse::is_template_whitespace(*x))
-                        .is_none()
-                {
-                    write_static_as_dynamic(&value, location, stringifier)?;
-                } else {
-                    let quoted = escape_html_body(&value);
-                    stringifier.write_token(&format!("{}", quoted), None, &location)?;
-                }
+                stringifier.write_token(&escape_html_body(value), None, location)
             }
-            Self::Dynamic {
-                expression,
-                double_brace_location: _,
-                binding_map_keys: _,
-            } => {
-                let need_write_as_dynamic =
-                    if let Expression::LitStr { value, location } = &**expression {
-                        if !value.is_empty()
-                            && value
-                                .chars()
-                                .find(|x| !crate::parse::is_template_whitespace(*x))
-                                .is_none()
-                        {
-                            Some((value, location))
-                        } else {
-                            None
-                        }
-                    } else {
-                        None
-                    };
-                if let Some((value, location)) = need_write_as_dynamic {
-                    write_static_as_dynamic(&value, location, stringifier)?;
-                } else {
-                    expression.for_each_static_or_dynamic_part(|value, location| match value {
-                        Expression::LitStr { value, location } => {
-                            stringifier.write_token(&escape_html_body(value), None, location)?;
-                            return Ok(());
-                        }
+            Self::Dynamic { expression, .. } => {
+                let is_single_binding = !expression.has_multiple_static_or_dynamic_parts();
+                expression.for_each_static_or_dynamic_part_with_wrapper(&mut |part| {
+                    if let Some((text, location)) = part_as_static_text(part, is_single_binding) {
+                        return stringifier.write_token(&escape_html_body(text), None, location);
+                    }
+                    let (part, location) = match part {
                         Expression::ToStringWithoutUndefined { value, location } => {
-                            stringifier.write_token_state(
-                                "{{",
-                                None,
-                                &location,
-                                StringifierLineState::DoubleBraceStart,
-                            )?;
-                            StringifyLine::stringify_write(&**value, stringifier)?;
-                            stringifier.write_token_state(
-                                "}}",
-                                None,
-                                &location,
-                                StringifierLineState::DoubleBraceEnd,
-                            )?;
-                            return Ok(());
+                            (&**value, location.clone())
                         }
-                        _ => {
-                            stringifier.write_token_state(
-                                "{{",
-                                None,
-                                &location,
-                                StringifierLineState::DoubleBraceStart,
-                            )?;
-                            StringifyLine::stringify_write(value, stringifier)?;
-                            stringifier.write_token_state(
-                                "}}",
-                                None,
-                                &location,
-                                StringifierLineState::DoubleBraceEnd,
-                            )?;
-                            return Ok(());
-                        }
-                    })?;
-                }
+                        _ => (part, part.location()),
+                    };
+                    stringifier.write_token_state(
+                        "{{",
+                        None,
+                        &location,
+                        StringifierLineState::DoubleBraceStart,
+                    )?;
+                    stringifier.inline(part)?;
+                    stringifier.write_token_state(
+                        "}}",
+                        None,
+                        &location,
+                        StringifierLineState::DoubleBraceEnd,
+                    )
+                })
             }
         }
-        Ok(())
     }
 }
 
@@ -1289,6 +1333,120 @@ mod test {
         assert_eq!(
             stringify(src),
             "<!----> text <!---->\n<div>\n    <!----> text <!---->\n    <span />\n</div>\n",
+        );
+    }
+
+    #[test]
+    fn single_text_node_inside_tag() {
+        let src = r#"<div> text </div>"#;
+        assert_eq!(stringify(src), "<div> text </div>\n",);
+        let src = "<div> a\nb </div>";
+        assert_eq!(stringify(src), "<div> a\nb </div>\n",);
+    }
+
+    #[test]
+    fn dynamic_text_node_contains_white_spaces_only() {
+        let src = r#"<div>{{ ' ' }}<span/></div>"#;
+        assert_eq!(
+            stringify(src),
+            "<div>\n    <!---->{{ \" \" }}<!---->\n    <span />\n</div>\n",
+        );
+        let src = r#"<div> {{ '\n' }} <span/></div>"#;
+        assert_eq!(
+            stringify(src),
+            "<div>\n    <!----> {{ \"\\n\" }} <!---->\n    <span />\n</div>\n",
+        );
+        let src = r#"<div>{{ '\n' }}{{ ' ' }}<span/></div>"#;
+        assert_eq!(
+            stringify(src),
+            "<div>\n    <!---->{{ \"\\n\" }}{{ \" \" }}<!---->\n    <span />\n</div>\n",
+        );
+    }
+
+    #[test]
+    fn text_node_with_pre_line_breaks() {
+        let src = "<div> \n text <span/> </div>";
+        assert_eq!(
+            stringify(src),
+            "<div> \n text <!---->\n    <span />\n</div>\n",
+        );
+        let src = "<div> <span/> \n text </div>";
+        assert_eq!(
+            stringify(src),
+            "<div>\n    <span /> \n text <!---->\n</div>\n",
+        );
+    }
+
+    #[test]
+    fn text_node_with_post_line_breaks() {
+        let src = "<div> text \n <span/> </div>";
+        assert_eq!(
+            stringify(src),
+            "<div>\n    <!----> text \n <span />\n</div>\n",
+        );
+        let src = "<div> <span/> text \n </div>";
+        assert_eq!(
+            stringify(src),
+            "<div>\n    <span />\n    <!----> text \n </div>\n",
+        );
+    }
+
+    #[test]
+    fn complex_text_node_with_line_breaks() {
+        let src = "<div />\n<div> \n 1 \n {{a}} \n 2 \n <span/> </div>\n<div />";
+        assert_eq!(
+            stringify(src),
+            "<div />\n<div> \n 1 \n {{ a }} \n 2 \n <span />\n</div>\n<div />\n",
+        );
+        let src = "<div />\n<div> <span/> \n 3 \n {{a}} \n 4 \n </div>\n<div />";
+        assert_eq!(
+            stringify(src),
+            "<div />\n<div>\n    <span /> \n 3 \n {{ a }} \n 4 \n </div>\n<div />\n",
+        );
+    }
+
+    #[test]
+    fn special_text_node_spacing() {
+        let src = "<div>a\n<wxs module=\"a\" />\n\n<span/></div>";
+        assert_eq!(
+            stringify(src),
+            "<wxs module=\"a\" />\n\n<div>\n    <!---->a\n<span />\n</div>\n",
+        );
+        let src = "<div>a\n<wxs module=\"a\" />\n\n<!--c--></div>";
+        assert_eq!(
+            stringify(src),
+            "<wxs module=\"a\" />\n\n<div>\n    <!---->a\n<!--c-->\n</div>\n",
+        );
+        let src = "<div>a\n<wxs module=\"a\" />\n\n</div>";
+        assert_eq!(
+            stringify(src),
+            "<wxs module=\"a\" />\n\n<div>\n    <!---->a\n</div>\n",
+        );
+    }
+
+    #[test]
+    fn top_level_single_text_node() {
+        let src = "  hello  ";
+        assert_eq!(stringify(src), "  hello  ");
+        let src = "hello {{a}} ";
+        assert_eq!(stringify(src), "hello {{ a }} ");
+    }
+
+    #[test]
+    fn globals_before_text() {
+        let src = "<template name=\"a\" /> <wxs module=\"a\" /> \n text \n {{a}}";
+        assert_eq!(
+            stringify(src),
+            "<wxs module=\"a\" />\n\n<template name=\"a\" />\n\n<!----> \n text \n {{ a }}<!---->\n",
+        );
+    }
+
+    #[test]
+    fn globals_before_element() {
+        let src = "<template name=\"a1\" /> <wxs module=\"a\" /> <template name=\"a2\" /> <view />";
+        assert_eq!(
+            stringify(src),
+            "<wxs module=\"a\" />\n\n<template name=\"a1\" />\n\n<template name=\"a2\" />\n\n<view />\n",
         );
     }
 
@@ -1367,12 +1525,17 @@ mod test {
 
     #[test]
     fn comment_minimized() {
-        let src = r#"<div> <!--TEST--> <span /> </div>"#;
         let options = StringifyOptions {
             minimize: true,
             ..Default::default()
         };
-        assert_eq!(stringify_with_options(src, options), "<div><span/></div>",);
+        let src = r#"<div> <!--TEST--> <span /> </div>"#;
+        assert_eq!(stringify_with_options(src, options), "<div><span/></div>");
+        let src = r#"<template name="a"><!--TEST--></template>"#;
+        assert_eq!(
+            stringify_with_options(src, options),
+            "<template name=\"a\"/>"
+        );
     }
 
     #[test]

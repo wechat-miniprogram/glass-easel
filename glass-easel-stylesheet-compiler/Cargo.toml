@@ -6,7 +6,6 @@ description = "The stylesheet compiler of the glass-easel project."
 license = "MIT"
 documentation = "https://github.com/wechat-miniprogram/glass-easel"
 repository = "https://github.com/wechat-miniprogram/glass-easel"
-homepage = "https://github.com/wechat-miniprogram/glass-easel"
 edition = "2021"
 
 [lib]

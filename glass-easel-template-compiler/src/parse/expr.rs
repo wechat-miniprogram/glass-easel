@@ -1256,80 +1256,62 @@ impl Expression {
     /// * dynamic part `{{ var }}`;
     /// * static part `!`.
     ///
-    /// They are called back through `part` in order.
-    /// The static part is wrapped in an `Expression::LitStr`,
-    /// while the dynamic part is wrapped in an `Expression::ToStringWithoutUndefined`.
-    /// Other `Expression` variants suggest the expression is invalid.
-    /// The second argument of the `part` is the location of static part or `{{ ... }}`.
+    /// The callback receives each part in order, with any
+    /// `Expression::ToStringWithoutUndefined` wrapper removed. The second argument
+    /// is the location of the static part or of the binding.
     ///
     /// The function ends when any callback returns `Err`.
     pub fn for_each_static_or_dynamic_part<E>(
         &self,
         mut part: impl FnMut(&Expression, Range<Position>) -> Result<(), E>,
     ) -> Result<(), E> {
-        self.for_each_static_or_dynamic_part_rec(&mut part)
+        self.for_each_static_or_dynamic_part_with_wrapper(&mut |expr| match expr {
+            Self::ToStringWithoutUndefined { value, location } => part(value, location.clone()),
+            _ => part(expr, expr.location()),
+        })
     }
 
-    fn for_each_static_or_dynamic_part_rec<E>(
+    pub(crate) fn for_each_static_or_dynamic_part_with_wrapper<E>(
         &self,
-        part: &mut impl FnMut(&Expression, Range<Position>) -> Result<(), E>,
+        part: &mut impl FnMut(&Self) -> Result<(), E>,
     ) -> Result<(), E> {
         match self {
-            Expression::LitStr { value: _, location } => {
-                part(self, location.clone())?;
-                Ok(())
+            Self::Plus { left, right, .. } if self.has_multiple_static_or_dynamic_parts() => {
+                left.for_each_static_or_dynamic_part_with_wrapper(part)?;
+                right.for_each_static_or_dynamic_part_with_wrapper(part)
             }
-            Expression::ToStringWithoutUndefined { value, location } => {
-                part(value, location.clone())?;
-                Ok(())
-            }
-            Expression::Plus {
-                left,
-                right,
-                location: _,
-            } => {
-                let split = if let Expression::ToStringWithoutUndefined { .. }
-                | Expression::LitStr { .. } = &**left
-                {
-                    true
-                } else if let Expression::ToStringWithoutUndefined { .. }
-                | Expression::LitStr { .. } = &**right
-                {
-                    true
-                } else {
-                    false
-                };
-                if split {
-                    left.for_each_static_or_dynamic_part_rec(part)?;
-                    right.for_each_static_or_dynamic_part_rec(part)?;
-                } else {
-                    part(self, self.location())?;
+            _ => part(self),
+        }
+    }
+
+    pub(crate) fn first_static_or_dynamic_part(&self) -> &Self {
+        self.edge_static_or_dynamic_part(false)
+    }
+
+    pub(crate) fn last_static_or_dynamic_part(&self) -> &Self {
+        self.edge_static_or_dynamic_part(true)
+    }
+
+    fn edge_static_or_dynamic_part(&self, from_end: bool) -> &Self {
+        let mut part = self;
+        loop {
+            match part {
+                Self::Plus { left, right, .. } if part.has_multiple_static_or_dynamic_parts() => {
+                    part = if from_end { right } else { left };
                 }
-                Ok(())
+                _ => return part,
             }
-            _ => part(self, self.location()),
         }
     }
 
     pub fn has_multiple_static_or_dynamic_parts(&self) -> bool {
         match self {
-            Expression::Plus {
-                left,
-                right,
-                location: _,
-            } => {
-                let split = if let Expression::ToStringWithoutUndefined { .. }
-                | Expression::LitStr { .. } = &**left
-                {
-                    true
-                } else if let Expression::ToStringWithoutUndefined { .. }
-                | Expression::LitStr { .. } = &**right
-                {
-                    true
-                } else {
-                    false
+            Self::Plus { left, right, .. } => {
+                let contains_binding = |operand: &Self| {
+                    matches!(operand, Self::ToStringWithoutUndefined { .. })
+                        || operand.has_multiple_static_or_dynamic_parts()
                 };
-                split
+                contains_binding(right) || contains_binding(left)
             }
             _ => false,
         }
