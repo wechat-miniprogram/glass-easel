@@ -6,7 +6,6 @@ description = "The template compiler of the glass-easel project."
 license = "MIT"
 documentation = "https://github.com/wechat-miniprogram/glass-easel"
 repository = "https://github.com/wechat-miniprogram/glass-easel"
-homepage = "https://github.com/wechat-miniprogram/glass-easel"
 edition = "2018"
 
 [lib]
@@ -19,7 +18,7 @@ path = "src/main.rs"
 [features]
 default = ["js_bindings", "c_bindings"]
 js_bindings = []
-c_bindings = ["cbindgen"]
+c_bindings = []
 
 [dependencies]
 cssparser = "0.34"
@@ -35,7 +34,6 @@ log = "0.4"
 console_log = "0.2"
 env_logger = "0.9"
 clap = "2"
-cbindgen = { version = "0.21", optional = true }
 compact_str = "0.7"
 sourcemap = "7.0.1"
 
