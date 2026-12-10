@@ -713,7 +713,7 @@ mod tests {
             crate::stringify::Stringifier::new(String::new(), "test", Some(src), options);
         template.stringify_write(&mut stringifier).unwrap();
         let (stringify_result, _sourcemap) = stringifier.finish();
-        assert_eq!(stringify_result.as_str(), &format!("{}\n", src));
+        assert_eq!(stringify_result.as_str(), src);
     }
 
     fn case(src: &str) {

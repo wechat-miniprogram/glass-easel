@@ -3655,15 +3655,12 @@ impl Value {
                 binding_map_keys,
             } = ret
             {
-                let need_convert = if let Expression::Plus { right, .. } = &*expression {
-                    if let Expression::LitStr { .. } = &**right {
-                        false
-                    } else {
-                        true
-                    }
-                } else {
-                    true
-                };
+                let need_convert = !has_wrap_to_string
+                    || !matches!(
+                        &*expression,
+                        Expression::Plus { right, .. }
+                            if matches!(&**right, Expression::LitStr { .. })
+                    );
                 if need_convert {
                     let left = if has_wrap_to_string {
                         expression
