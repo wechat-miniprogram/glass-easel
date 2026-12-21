@@ -49,6 +49,58 @@ describe('backend', () => {
     })
   })
 
+  test('CurrentWindowBackendContext.render defers callback until after animation frame paint', () => {
+    const rafQueue: FrameRequestCallback[] = []
+    const timeoutQueue: (() => void)[] = []
+    const rafSpy = jest.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      rafQueue.push(cb)
+      return rafQueue.length
+    })
+    const timeoutSpy = jest.spyOn(window, 'setTimeout').mockImplementation(((cb: () => void) => {
+      timeoutQueue.push(cb)
+      return timeoutQueue.length
+    }) as unknown as typeof window.setTimeout)
+
+    try {
+      const ctx = new glassEasel.CurrentWindowBackendContext()
+      const calls: number[] = []
+      ctx.render(() => {
+        calls.push(1)
+        ctx.render(() => {
+          calls.push(3)
+        })
+      })
+      ctx.render(() => {
+        calls.push(2)
+      })
+
+      expect(rafQueue.length).toBe(1)
+      expect(timeoutQueue.length).toBe(0)
+      expect(calls).toStrictEqual([])
+
+      // Running the animation frame callback should only schedule a post-paint macrotask,
+      // not invoke render callbacks before Style/Layout/Paint.
+      rafQueue.shift()!(16)
+      expect(calls).toStrictEqual([])
+      expect(timeoutQueue.length).toBe(1)
+
+      // Flushing the post-paint macrotask runs the first batch in FIFO order and queues the next frame.
+      timeoutQueue.shift()!()
+      expect(calls).toStrictEqual([1, 2])
+      expect(rafQueue.length).toBe(1)
+
+      rafQueue.shift()!(32)
+      expect(calls).toStrictEqual([1, 2])
+      expect(timeoutQueue.length).toBe(1)
+
+      timeoutQueue.shift()!()
+      expect(calls).toStrictEqual([1, 2, 3])
+    } finally {
+      rafSpy.mockRestore()
+      timeoutSpy.mockRestore()
+    }
+  })
+
   test('support basic context env methods', async () => {
     await forEachBackend((context) => {
       expect(typeof context.destroy).toBe('function')

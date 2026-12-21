@@ -52,6 +52,10 @@ export class CurrentWindowBackendContext implements Context {
   /* @internal */
   private _$triggedEvents = new WeakSet<Event>()
   /* @internal */
+  private _$pendingRenderCallbacks: ((err: Error | null) => void)[] = []
+  /* @internal */
+  private _$renderScheduled = false
+  /* @internal */
   private _$eventListener?: (
     element: GlassEaselElement,
     type: string,
@@ -108,9 +112,30 @@ export class CurrentWindowBackendContext implements Context {
   }
 
   render(cb: (err: Error | null) => void) {
-    window.requestAnimationFrame(() => {
-      safeCallback('Render Callback', cb, this, [null])
-    })
+    this._$pendingRenderCallbacks.push(cb)
+    if (this._$renderScheduled) return
+    this._$renderScheduled = true
+
+    const flush = () => {
+      this._$renderScheduled = false
+      const batch = this._$pendingRenderCallbacks.splice(0, this._$pendingRenderCallbacks.length)
+      for (let i = 0; i < batch.length; i += 1) {
+        safeCallback('Render Callback', batch[i]!, this, [null])
+      }
+    }
+
+    const schedulePostPaint = () => {
+      window.setTimeout(flush, 0)
+    }
+
+    if (
+      typeof window.requestAnimationFrame === 'function' &&
+      (typeof document === 'undefined' || document.visibilityState !== 'hidden')
+    ) {
+      window.requestAnimationFrame(schedulePostPaint)
+    } else {
+      schedulePostPaint()
+    }
   }
 
   getRootNode(): Element {
