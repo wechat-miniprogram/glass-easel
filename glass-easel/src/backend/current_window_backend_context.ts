@@ -32,6 +32,15 @@ const DELEGATE_EVENTS = [
 
 const ALL_PSEUDO_TYPES = ['before', 'after']
 
+export type CurrentWindowBackendContextOptions = {
+  /**
+   * Filter which event types should be bound as native DOM listeners in `setListenerStats`.
+   * Returning `false` skips binding native DOM listeners for that event so browser events
+   * (such as `click`, `change`, `scroll`, `load`) do not collide with custom component events.
+   */
+  nativeEventFilter?: (type: string, element: Element) => boolean
+}
+
 export class CurrentWindowBackendContext implements Context {
   mode: BackendMode.Domlike = BackendMode.Domlike
   document = document as unknown as {
@@ -52,6 +61,8 @@ export class CurrentWindowBackendContext implements Context {
   /* @internal */
   private _$triggedEvents = new WeakSet<Event>()
   /* @internal */
+  private _$nativeEventFilter?: (type: string, element: Element) => boolean
+  /* @internal */
   private _$eventListener?: (
     element: GlassEaselElement,
     type: string,
@@ -59,6 +70,10 @@ export class CurrentWindowBackendContext implements Context {
     options: EventOptions,
     target: Element,
   ) => EventBubbleStatus | void
+
+  constructor(options?: CurrentWindowBackendContextOptions) {
+    this._$nativeEventFilter = options?.nativeEventFilter
+  }
 
   destroy() {
     /* empty */
@@ -326,6 +341,7 @@ export class CurrentWindowBackendContext implements Context {
     // the default-prevented status can also be found in `EventBubbleStatus` ,
     // so there is nothing to do with non-passive events.
     if (!element) return
+    if (this._$nativeEventFilter && !this._$nativeEventFilter(type, element)) return
 
     const shouldDelegate = DELEGATE_EVENTS.includes(type)
     const defaultPrevented = mutLevel === MutLevel.Final

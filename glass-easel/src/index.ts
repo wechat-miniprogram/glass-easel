@@ -13,7 +13,10 @@ export {
   CSSProperty,
   CSSRule,
 } from './backend'
-export { CurrentWindowBackendContext } from './backend/current_window_backend_context'
+export {
+  CurrentWindowBackendContext,
+  type CurrentWindowBackendContextOptions,
+} from './backend/current_window_backend_context'
 export { EmptyBackendContext } from './backend/empty_backend'
 export { EmptyComposedBackendContext } from './backend/empty_composed_backend'
 export {
