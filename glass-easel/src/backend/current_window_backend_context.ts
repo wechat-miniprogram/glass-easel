@@ -3,7 +3,7 @@
 
 import { type Element as GlassEaselElement } from '../element'
 import { type Node as GlassEaselNode } from '../node'
-import { EventBubbleStatus, MutLevel, type EventOptions } from '../event'
+import { Event as GlassEaselEvent, EventBubbleStatus, MutLevel, type EventOptions } from '../event'
 import { safeCallback } from '../func_arr'
 import { triggerWarning } from '../warning'
 import { type Context, type Element } from './domlike_backend_protocol'
@@ -51,6 +51,17 @@ export class CurrentWindowBackendContext implements Context {
   private _$elementCaptureEventListeners = new WeakMap<Element, Record<string, true>>()
   /* @internal */
   private _$triggedEvents = new WeakSet<Event>()
+  /* @internal */
+  private _$possibleTaps = Object.create(null) as {
+    [id: number]: {
+      x: number
+      y: number
+      target: Element | null
+      startEvent: Event
+      suppressTap: boolean
+      timer: ReturnType<typeof setTimeout> | null
+    }
+  }
   /* @internal */
   private _$eventListener?: (
     element: GlassEaselElement,
@@ -153,45 +164,139 @@ export class CurrentWindowBackendContext implements Context {
   }
 
   /* @internal */
-  private _$trigger(ev: Event, type: string, detail: unknown, bubbles: boolean, composed: boolean) {
-    if (!this._$eventListener || !ev.target) return
+  private _$trigger(
+    ev: Event,
+    type: string,
+    detail: unknown,
+    bubbles: boolean,
+    composed: boolean,
+    targetOverride?: Element | null,
+  ): boolean {
+    if (!this._$eventListener) return false
 
-    const target = ev.target as unknown as Element
+    const target = targetOverride ?? (ev.target as unknown as Element | null)
+    if (!target) return false
     let t: Element | null = target
     while (t && !t.__wxElement) t = t.parentNode
-    if (!t) return
+    if (!t) return false
 
-    const bubbleStatus = this._$eventListener(
-      t.__wxElement!,
-      type,
-      detail,
-      {
-        originalEvent: ev,
-        bubbles,
-        composed,
-        capturePhase: true,
-      },
-      target,
-    )
+    const options: EventOptions = {
+      originalEvent: ev,
+      bubbles,
+      composed,
+      capturePhase: true,
+    }
+    let bubbleStatus: EventBubbleStatus | void
+    let hasListener = false
+    if (this._$eventListener === GlassEaselEvent.triggerBackendEvent) {
+      const geEvent = new GlassEaselEvent(type, detail, options)
+      bubbleStatus = GlassEaselEvent.dispatchExternalEvent(t.__wxElement!, target, geEvent)
+      hasListener = geEvent.hasListener()
+    } else {
+      bubbleStatus = this._$eventListener(t.__wxElement!, type, detail, options, target)
+      hasListener = true
+    }
     if (bubbleStatus === EventBubbleStatus.NoDefault) {
       ev.preventDefault()
+    }
+    return hasListener
+  }
+
+  protected _$cancelTap(id?: number) {
+    const possibleTaps = this._$possibleTaps
+    if (id !== undefined) {
+      const entry = possibleTaps[id]
+      if (entry) {
+        if (entry.timer !== null) {
+          clearTimeout(entry.timer)
+          entry.timer = null
+        }
+        delete possibleTaps[id]
+      }
+      return
+    }
+    const keys = Object.keys(possibleTaps)
+    for (let i = 0; i < keys.length; i += 1) {
+      const key = Number(keys[i])
+      const entry = possibleTaps[key]
+      if (entry) {
+        if (entry.timer !== null) {
+          clearTimeout(entry.timer)
+          entry.timer = null
+        }
+        delete possibleTaps[key]
+      }
     }
   }
 
   protected _$initEvent() {
     const TAP_DIST = 10
+    const LONGPRESS_DELAY = 350
 
-    const possibleTaps = Object.create(null) as { [id: number]: { x: number; y: number } }
+    const possibleTaps = this._$possibleTaps
     const SIMULATED_MOUSE_ID = -1
     let disableMouseEvents = false
 
+    const clearTimer = (entry: { timer: ReturnType<typeof setTimeout> | null }) => {
+      if (entry.timer !== null) {
+        clearTimeout(entry.timer)
+        // eslint-disable-next-line no-param-reassign
+        entry.timer = null
+      }
+    }
+
+    const cancelAllLongPressTimers = () => {
+      const keys = Object.keys(possibleTaps)
+      for (let i = 0; i < keys.length; i += 1) {
+        const entry = possibleTaps[Number(keys[i])]
+        if (entry) clearTimer(entry)
+      }
+    }
+
     const handleTapStart = (
-      _ev: Event,
+      ev: Event,
       t: { identifier: number; clientX: number; clientY: number },
+      allowLongPress: boolean,
     ) => {
-      possibleTaps[t.identifier] = {
+      const id = t.identifier
+      const prev = possibleTaps[id]
+      if (prev) clearTimer(prev)
+
+      const entry = {
         x: t.clientX,
         y: t.clientY,
+        target: (ev.target as unknown as Element | null) ?? null,
+        startEvent: ev,
+        suppressTap: false,
+        timer: null as ReturnType<typeof setTimeout> | null,
+      }
+      possibleTaps[id] = entry
+
+      if (allowLongPress) {
+        entry.timer = setTimeout(() => {
+          entry.timer = null
+          if (possibleTaps[id] !== entry) return
+          const detail = { x: entry.x, y: entry.y }
+          const lpHandled = this._$trigger(
+            entry.startEvent,
+            'longpress',
+            detail,
+            true,
+            true,
+            entry.target,
+          )
+          const ltHandled = this._$trigger(
+            entry.startEvent,
+            'longtap',
+            detail,
+            true,
+            true,
+            entry.target,
+          )
+          if (lpHandled || ltHandled) {
+            entry.suppressTap = true
+          }
+        }, LONGPRESS_DELAY)
       }
     }
 
@@ -200,11 +305,12 @@ export class CurrentWindowBackendContext implements Context {
       t: { identifier: number; clientX: number; clientY: number },
     ) => {
       const id = t.identifier
-      if (possibleTaps[id]) {
-        const u = possibleTaps[id]!
+      const u = possibleTaps[id]
+      if (u) {
         if (Math.abs(u.x - t.clientX) > TAP_DIST || Math.abs(u.y - t.clientY) > TAP_DIST) {
+          clearTimer(u)
           delete possibleTaps[id]
-          this._$trigger(ev, 'canceltap', u, true, true)
+          this._$trigger(ev, 'canceltap', { x: u.x, y: u.y }, true, true)
         }
       }
     }
@@ -214,13 +320,18 @@ export class CurrentWindowBackendContext implements Context {
       t: { identifier: number; clientX: number; clientY: number },
     ) => {
       const id = t.identifier
-      if (possibleTaps[id]) {
-        const u = possibleTaps[id]!
+      const u = possibleTaps[id]
+      if (u) {
+        clearTimer(u)
         delete possibleTaps[id]
-        if (Math.abs(u.x - t.clientX) > TAP_DIST || Math.abs(u.y - t.clientY) > TAP_DIST) {
-          this._$trigger(ev, 'canceltap', u, true, true)
+        if (
+          u.suppressTap ||
+          Math.abs(u.x - t.clientX) > TAP_DIST ||
+          Math.abs(u.y - t.clientY) > TAP_DIST
+        ) {
+          this._$trigger(ev, 'canceltap', { x: u.x, y: u.y }, true, true)
         } else {
-          this._$trigger(ev, 'tap', u, true, true)
+          this._$trigger(ev, 'tap', { x: u.x, y: u.y }, true, true)
         }
       }
     }
@@ -230,26 +341,25 @@ export class CurrentWindowBackendContext implements Context {
       t: { identifier: number; clientX: number; clientY: number },
     ) => {
       const id = t.identifier
-      if (possibleTaps[id]) {
-        const u = possibleTaps[id]!
+      const u = possibleTaps[id]
+      if (u) {
+        clearTimer(u)
         delete possibleTaps[id]
-        this._$trigger(ev, 'canceltap', u, true, true)
+        this._$trigger(ev, 'canceltap', { x: u.x, y: u.y }, true, true)
       }
     }
 
     const handleTouchStart = (ev: TouchEvent) => {
       disableMouseEvents = true
       const changedTouches = ev.changedTouches
+      const totalTouches = ev.touches ? ev.touches.length : changedTouches.length
+      const isMultiTouch = totalTouches > 1 || Object.keys(possibleTaps).length > 0
+      if (isMultiTouch) {
+        cancelAllLongPressTimers()
+      }
       for (let i = 0; i < changedTouches.length; i += 1) {
-        handleTapStart(ev, changedTouches[i]!)
+        handleTapStart(ev, changedTouches[i]!, !isMultiTouch && totalTouches === 1)
       }
-      const target = ev.target as unknown as HTMLElement & { __touchCount?: number }
-      if (!target.__touchCount) {
-        target.__touchCount = 0
-        target.addEventListener('touchend', handleTouchEnd)
-        target.addEventListener('touchcancel', handleTouchCancel)
-      }
-      target.__touchCount += changedTouches.length
     }
 
     const handleTouchMove = (ev: TouchEvent) => {
@@ -264,13 +374,6 @@ export class CurrentWindowBackendContext implements Context {
       for (let i = 0; i < changedTouches.length; i += 1) {
         handleTapEnd(ev, changedTouches[i]!)
       }
-      const target = ev.target as unknown as HTMLElement & { __touchCount?: number }
-      target.__touchCount! -= changedTouches.length
-      if (target.__touchCount! <= 0) {
-        target.__touchCount = 0
-        target.removeEventListener('touchend', handleTouchEnd)
-        target.removeEventListener('touchcancel', handleTouchCancel)
-      }
     }
 
     const handleTouchCancel = (ev: TouchEvent) => {
@@ -278,22 +381,19 @@ export class CurrentWindowBackendContext implements Context {
       for (let i = 0; i < changedTouches.length; i += 1) {
         handleTapCancel(ev, changedTouches[i]!)
       }
-      const target = ev.target as unknown as HTMLElement & { __touchCount?: number }
-      target.__touchCount! -= changedTouches.length
-      if (target.__touchCount! <= 0) {
-        target.__touchCount = 0
-        target.removeEventListener('touchend', handleTouchEnd)
-        target.removeEventListener('touchcancel', handleTouchCancel)
-      }
     }
 
     const handleMouseDown = (ev: MouseEvent) => {
       if (disableMouseEvents) return
-      handleTapStart(ev, {
-        identifier: SIMULATED_MOUSE_ID,
-        clientX: ev.clientX,
-        clientY: ev.clientY,
-      })
+      handleTapStart(
+        ev,
+        {
+          identifier: SIMULATED_MOUSE_ID,
+          clientX: ev.clientX,
+          clientY: ev.clientY,
+        },
+        true,
+      )
     }
 
     const handleMouseOver = (ev: MouseEvent) => {
@@ -316,6 +416,8 @@ export class CurrentWindowBackendContext implements Context {
 
     document.body.addEventListener('touchstart', handleTouchStart, { capture: true })
     document.body.addEventListener('touchmove', handleTouchMove, { capture: true })
+    document.body.addEventListener('touchend', handleTouchEnd)
+    document.body.addEventListener('touchcancel', handleTouchCancel)
     document.body.addEventListener('mousedown', handleMouseDown, { capture: true })
     document.body.addEventListener('mousemove', handleMouseOver, { capture: true })
     document.body.addEventListener('mouseup', handleMouseUp, { capture: true })

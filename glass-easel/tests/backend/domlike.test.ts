@@ -334,6 +334,203 @@ describe('domlike backend', () => {
       native.dispatchEvent(click)
       expect(ops).toEqual([2, 3])
     })
+    it('longpress suppresses tap when listener exists, and preserves tap otherwise', () => {
+      jest.useFakeTimers()
+      try {
+        const log: string[] = []
+        const Comp = componentSpace
+          .define()
+          .template(
+            tmpl(`
+              <div
+                id="card"
+                bind:tap="onCardTap"
+                bind:longpress="onCardLongPress"
+                bind:touchend="onCardTouchEnd"
+                bind:canceltap="onCardCancelTap"
+              >
+                <span id="card-inner">Card</span>
+              </div>
+              <div id="plain" bind:tap="onPlainTap">Plain</div>
+            `),
+          )
+          .init(({ listener }) => ({
+            onCardTap: listener(() => {
+              log.push('card:tap')
+            }),
+            onCardLongPress: listener<{ x: number; y: number }>((e) => {
+              log.push(`card:longpress:${e.detail.x},${e.detail.y}`)
+            }),
+            onCardTouchEnd: listener(() => {
+              log.push('card:touchend')
+            }),
+            onCardCancelTap: listener(() => {
+              log.push('card:canceltap')
+            }),
+            onPlainTap: listener(() => {
+              log.push('plain:tap')
+            }),
+          }))
+          .registerComponent()
+
+        const comp = glassEasel.Component.createWithContext('root', Comp, domBackend)
+        const placeholder = document.createElement('span')
+        document.body.appendChild(placeholder)
+        glassEasel.Element.replaceDocumentElement(
+          comp,
+          document.body as any as glassEasel.GeneralBackendElement,
+          placeholder as any as glassEasel.GeneralBackendElement,
+        )
+
+        const makeTouch = (target: EventTarget, id: number, x: number, y: number) =>
+          ({
+            identifier: id,
+            clientX: x,
+            clientY: y,
+            pageX: x,
+            pageY: y,
+            screenX: x,
+            screenY: y,
+            force: 1,
+            radiusX: 1,
+            radiusY: 1,
+            rotationAngle: 0,
+            target,
+          } as Touch)
+
+        const cardInner = (comp.$['card-inner'] as glassEasel.Element).$$ as any as HTMLElement
+        const plain = (comp.$.plain as glassEasel.Element).$$ as any as HTMLElement
+
+        // 1. Long press on node with bind:longpress + bind:tap -> fires longpress, suppresses tap
+        const t1 = makeTouch(cardInner, 1, 20, 30)
+        cardInner.dispatchEvent(
+          new TouchEvent('touchstart', {
+            touches: [t1],
+            changedTouches: [t1],
+            bubbles: true,
+            composed: true,
+          }),
+        )
+        jest.advanceTimersByTime(360)
+        cardInner.dispatchEvent(
+          new TouchEvent('touchend', {
+            touches: [],
+            changedTouches: [t1],
+            bubbles: true,
+            composed: true,
+          }),
+        )
+        expect(log).toEqual(['card:longpress:20,30', 'card:touchend', 'card:canceltap'])
+
+        // 2. Short tap on the same node still fires tap normally
+        log.length = 0
+        const t2 = makeTouch(cardInner, 2, 20, 30)
+        cardInner.dispatchEvent(
+          new TouchEvent('touchstart', {
+            touches: [t2],
+            changedTouches: [t2],
+            bubbles: true,
+            composed: true,
+          }),
+        )
+        jest.advanceTimersByTime(50)
+        cardInner.dispatchEvent(
+          new TouchEvent('touchend', {
+            touches: [],
+            changedTouches: [t2],
+            bubbles: true,
+            composed: true,
+          }),
+        )
+        expect(log).toEqual(['card:touchend', 'card:tap'])
+
+        // 3. Slow press on plain button without longpress/longtap listener still fires tap
+        log.length = 0
+        const t3 = makeTouch(plain, 3, 10, 10)
+        plain.dispatchEvent(
+          new TouchEvent('touchstart', {
+            touches: [t3],
+            changedTouches: [t3],
+            bubbles: true,
+            composed: true,
+          }),
+        )
+        jest.advanceTimersByTime(400)
+        plain.dispatchEvent(
+          new TouchEvent('touchend', {
+            touches: [],
+            changedTouches: [t3],
+            bubbles: true,
+            composed: true,
+          }),
+        )
+        expect(log).toEqual(['plain:tap'])
+
+        // 4. Moving beyond threshold cancels pending longpress and fires canceltap only
+        log.length = 0
+        const t4Start = makeTouch(cardInner, 4, 20, 30)
+        const t4Moved = makeTouch(cardInner, 4, 40, 30)
+        cardInner.dispatchEvent(
+          new TouchEvent('touchstart', {
+            touches: [t4Start],
+            changedTouches: [t4Start],
+            bubbles: true,
+            composed: true,
+          }),
+        )
+        cardInner.dispatchEvent(
+          new TouchEvent('touchmove', {
+            touches: [t4Moved],
+            changedTouches: [t4Moved],
+            bubbles: true,
+            composed: true,
+          }),
+        )
+        jest.advanceTimersByTime(400)
+        cardInner.dispatchEvent(
+          new TouchEvent('touchend', {
+            touches: [],
+            changedTouches: [t4Moved],
+            bubbles: true,
+            composed: true,
+          }),
+        )
+        expect(log).toEqual(['card:canceltap', 'card:touchend'])
+
+        // 5. Multi-touch cancels pending single-finger longpress timer
+        log.length = 0
+        const f1 = makeTouch(cardInner, 5, 20, 30)
+        const f2 = makeTouch(cardInner, 6, 80, 90)
+        cardInner.dispatchEvent(
+          new TouchEvent('touchstart', {
+            touches: [f1],
+            changedTouches: [f1],
+            bubbles: true,
+            composed: true,
+          }),
+        )
+        cardInner.dispatchEvent(
+          new TouchEvent('touchstart', {
+            touches: [f1, f2],
+            changedTouches: [f2],
+            bubbles: true,
+            composed: true,
+          }),
+        )
+        jest.advanceTimersByTime(400)
+        cardInner.dispatchEvent(
+          new TouchEvent('touchcancel', {
+            touches: [],
+            changedTouches: [f1, f2],
+            bubbles: true,
+            composed: true,
+          }),
+        )
+        expect(log.some((entry) => entry.startsWith('card:longpress'))).toBe(false)
+      } finally {
+        jest.useRealTimers()
+      }
+    })
   })
 
   describe('render', () => {
