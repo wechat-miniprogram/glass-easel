@@ -627,7 +627,7 @@ fn convert_class_names_and_rpx_in_block(input: &mut StepParser, ss: &mut StyleSh
                     }
                     Token::Function(func) => {
                         let func: &str = func;
-                        let config = if func == "calc" {
+                        let config = if is_math_function(func) {
                             Some(ConvertOptions { in_calc: true })
                         } else {
                             None
@@ -674,6 +674,13 @@ struct ConvertOptions {
     in_calc: bool,
 }
 
+fn is_math_function(func: &str) -> bool {
+    func.eq_ignore_ascii_case("calc")
+        || func.eq_ignore_ascii_case("min")
+        || func.eq_ignore_ascii_case("max")
+        || func.eq_ignore_ascii_case("clamp")
+}
+
 fn convert_rpx_in_block(
     input: &mut StepParser,
     ss: &mut StyleSheetTransformer,
@@ -698,16 +705,24 @@ fn convert_rpx_in_block(
                     input.next_including_whitespace()?
                 };
                 match &*next {
-                    Token::CurlyBracketBlock
-                    | Token::SquareBracketBlock
-                    | Token::ParenthesisBlock => {
+                    Token::ParenthesisBlock => {
+                        let close = ss.append_nested_block(next.clone(), input);
+                        let config = if in_calc {
+                            Some(ConvertOptions { in_calc: true })
+                        } else {
+                            None
+                        };
+                        convert_rpx_in_block(input, ss, config);
+                        ss.append_nested_block_close(close, input);
+                    }
+                    Token::CurlyBracketBlock | Token::SquareBracketBlock => {
                         let close = ss.append_nested_block(next.clone(), input);
                         convert_rpx_in_block(input, ss, None);
                         ss.append_nested_block_close(close, input);
                     }
                     Token::Function(func) => {
                         let func: &str = func;
-                        let config = if func == "calc" {
+                        let config = if is_math_function(func) {
                             Some(ConvertOptions { in_calc: true })
                         } else {
                             None
@@ -1169,6 +1184,44 @@ mod test {
         assert_eq!(
             std::str::from_utf8(&s).unwrap(),
             ".p--a{margin:10px 200vw 30px calc(10px + 20px/2);padding:calc(100vw*2 + 30px);}"
+        );
+    }
+
+    #[test]
+    fn minify_calc_nested_parens_and_math_functions() {
+        let trans = StyleSheetTransformer::from_css(
+            "",
+            r#"
+                .a {
+                    max-width: calc((var(--a, 2rpx) + var(--b, 1rpx)) * var(--n, 2) - var(--b, 1rpx));
+                    transform: translateX(calc(-1 * (var(--a, 2rpx) + var(--b, 1rpx))));
+                    width: calc((100% - 20px) / 2);
+                    min-width: min(10px + 20px, (50% - 10px));
+                    height: max((10px + 20px), 0px);
+                    font-size: clamp(12px, (2vw + 4px), 24px);
+                }
+            "#,
+            StyleSheetOptions {
+                class_prefix: Some("p".into()),
+                rpx_ratio: 10.,
+                ..Default::default()
+            },
+        );
+        let mut s = Vec::new();
+        let output = trans.output();
+        output.write(&mut s).unwrap();
+        assert_eq!(
+            std::str::from_utf8(&s).unwrap(),
+            concat!(
+                ".p--a{",
+                "max-width:calc((var(--a,20vw) + var(--b,10vw))*var(--n,2) - var(--b,10vw));",
+                "transform:translateX(calc(-1*(var(--a,20vw) + var(--b,10vw))));",
+                "width:calc((100% - 20px)/2);",
+                "min-width:min(10px + 20px,(50% - 10px));",
+                "height:max((10px + 20px),0px);",
+                "font-size:clamp(12px,(2vw + 4px),24px);",
+                "}"
+            )
         );
     }
 
