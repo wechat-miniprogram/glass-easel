@@ -514,11 +514,11 @@ export class CurrentWindowBackendContext implements Context {
       if (status.width !== undefined && width !== status.width) return false
       if (status.maxWidth !== undefined && width > status.maxWidth) return false
       if (status.minWidth !== undefined && width < status.minWidth) return false
-      if (status.width !== undefined && height !== status.height) return false
+      if (status.height !== undefined && height !== status.height) return false
       if (status.maxHeight !== undefined && height > status.maxHeight) return false
       if (status.minHeight !== undefined && height < status.minHeight) return false
       const orientation = width > height ? 'landscape' : 'portrait'
-      if (orientation !== status.orientation) return false
+      if (status.orientation && orientation !== status.orientation) return false
       return true
     }
     let curMatches: boolean | null = null
@@ -528,10 +528,11 @@ export class CurrentWindowBackendContext implements Context {
       curMatches = matches
       listener({ matches })
     }
-    setTimeout(listenerFunc, 0)
+    const timer = setTimeout(listenerFunc, 0)
     window.addEventListener('resize', listenerFunc)
     return {
       disconnect() {
+        clearTimeout(timer)
         window.removeEventListener('resize', listenerFunc)
       },
     }
