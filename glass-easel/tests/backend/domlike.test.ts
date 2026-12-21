@@ -1,4 +1,4 @@
-/* globals document */
+/* globals document, window */
 
 import { tmpl, domBackend } from '../base/env'
 import * as glassEasel from '../../src'
@@ -346,6 +346,82 @@ describe('domlike backend', () => {
         })
       })
       expect(renderCallback).toBe(true)
+    })
+  })
+
+  describe('createMediaQueryObserver', () => {
+    const origClientWidth = Object.getOwnPropertyDescriptor(document.documentElement, 'clientWidth')
+    const origClientHeight = Object.getOwnPropertyDescriptor(
+      document.documentElement,
+      'clientHeight',
+    )
+    const setViewport = (width: number, height: number) => {
+      Object.defineProperty(document.documentElement, 'clientWidth', {
+        configurable: true,
+        value: width,
+      })
+      Object.defineProperty(document.documentElement, 'clientHeight', {
+        configurable: true,
+        value: height,
+      })
+    }
+
+    afterEach(() => {
+      if (origClientWidth) {
+        Object.defineProperty(document.documentElement, 'clientWidth', origClientWidth)
+      } else {
+        delete (document.documentElement as unknown as Record<string, unknown>).clientWidth
+      }
+      if (origClientHeight) {
+        Object.defineProperty(document.documentElement, 'clientHeight', origClientHeight)
+      } else {
+        delete (document.documentElement as unknown as Record<string, unknown>).clientHeight
+      }
+    })
+
+    it('should evaluate width/height independently when orientation is omitted', async () => {
+      setViewport(390, 844)
+
+      const widthResults: boolean[] = []
+      const heightResults: boolean[] = []
+      const orientationResults: boolean[] = []
+
+      const widthObs = domBackend.createMediaQueryObserver({ width: 390 }, (res) => {
+        widthResults.push(res.matches)
+      })
+      const heightObs = domBackend.createMediaQueryObserver({ height: 844 }, (res) => {
+        heightResults.push(res.matches)
+      })
+      const orientObs = domBackend.createMediaQueryObserver({ orientation: 'landscape' }, (res) => {
+        orientationResults.push(res.matches)
+      })
+
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(widthResults).toEqual([true])
+      expect(heightResults).toEqual([true])
+      expect(orientationResults).toEqual([false])
+
+      setViewport(844, 390)
+      window.dispatchEvent(new Event('resize'))
+      expect(widthResults).toEqual([true, false])
+      expect(heightResults).toEqual([true, false])
+      expect(orientationResults).toEqual([false, true])
+
+      widthObs.disconnect()
+      heightObs.disconnect()
+      orientObs.disconnect()
+    })
+
+    it('should cancel initial timer when disconnected immediately', async () => {
+      setViewport(390, 844)
+      const calls: boolean[] = []
+      const obs = domBackend.createMediaQueryObserver({ width: 390 }, (res) => {
+        calls.push(res.matches)
+      })
+      obs.disconnect()
+
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(calls).toEqual([])
     })
   })
 })
