@@ -334,6 +334,77 @@ describe('domlike backend', () => {
       native.dispatchEvent(click)
       expect(ops).toEqual([2, 3])
     })
+    it('nativeEventFilter prevents native DOM events from colliding with custom events', () => {
+      const received: Array<{ type: string; detail: unknown }> = []
+      const allowedNative = new Set(['touchstart', 'touchend'])
+      const filteredBackend = new glassEasel.CurrentWindowBackendContext({
+        nativeEventFilter: (type) => allowedNative.has(type),
+      })
+
+      const bodyAddSpy = jest.spyOn(document.body, 'addEventListener')
+      try {
+        const Tabs = componentSpace
+          .define()
+          .template(tmpl('<div id="tab" bind:touchstart="onTouchStart">Tab</div>'))
+          .init(({ listener }) => {
+            const onTouchStart = listener(() => {
+              /* noop */
+            })
+            return { onTouchStart }
+          })
+          .registerComponent()
+
+        const Host = componentSpace
+          .define()
+          .usingComponents({ tabs: Tabs })
+          .template(
+            tmpl('<tabs id="tabs" bind:click="onCustomClick" bind:change="onCustomChange" />'),
+          )
+          .init(({ listener }) => {
+            const onCustomClick = listener((e) => {
+              received.push({ type: 'click', detail: e.detail })
+            })
+            const onCustomChange = listener((e) => {
+              received.push({ type: 'change', detail: e.detail })
+            })
+            return { onCustomClick, onCustomChange }
+          })
+          .registerComponent()
+
+        const host = glassEasel.Component.createWithContext('root', Host, filteredBackend)
+        const placeholder = document.createElement('span')
+        document.body.appendChild(placeholder)
+        glassEasel.Element.replaceDocumentElement(
+          host,
+          document.body as any as glassEasel.GeneralBackendElement,
+          placeholder as any as glassEasel.GeneralBackendElement,
+        )
+
+        // click must not be delegated on document.body when rejected by nativeEventFilter,
+        // while allowed touchstart is still delegated
+        expect(bodyAddSpy.mock.calls.some(([type]) => type === 'click')).toBe(false)
+        expect(bodyAddSpy.mock.calls.some(([type]) => type === 'touchstart')).toBe(true)
+
+        const tabsComp = host.$.tabs as glassEasel.GeneralComponent
+        const tabsHost = tabsComp.$$ as any as HTMLElement
+        const tabDiv = (tabsComp.$.tab as glassEasel.Element).$$ as any as HTMLElement
+
+        // Native `change` event must not trigger custom `bind:change`
+        tabDiv.dispatchEvent(new Event('change', { bubbles: true, composed: true }))
+        tabsHost.dispatchEvent(new Event('change', { bubbles: true, composed: true }))
+        expect(received).toEqual([])
+
+        // Component custom triggerEvent still delivers its payload cleanly
+        tabsComp.triggerEvent('click', { current: 1 })
+        tabsComp.triggerEvent('change', { value: 'a' })
+        expect(received).toEqual([
+          { type: 'click', detail: { current: 1 } },
+          { type: 'change', detail: { value: 'a' } },
+        ])
+      } finally {
+        bodyAddSpy.mockRestore()
+      }
+    })
   })
 
   describe('render', () => {
