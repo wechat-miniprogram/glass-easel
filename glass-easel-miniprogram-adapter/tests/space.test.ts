@@ -1272,4 +1272,39 @@ describe('define', () => {
     const root = ab.createRoot('body', codeSpace, 'comp')
     expect(domHtml(root.getComponent())).toBe('<div>1</div>')
   })
+
+  test('root release disables appended style sheets', () => {
+    const env = new MiniProgramEnv()
+    const codeSpace = env.createCodeSpace('', true)
+    codeSpace.addStyleSheet('app', 'app.css')
+    codeSpace.addStyleSheet('comp', 'comp.css')
+    codeSpace.addCompiledTemplate('comp', tmpl('<div>ok</div>'))
+    codeSpace.component('comp').register()
+
+    const ab = env.associateBackend()
+    ab.registerStyleSheetContent('app.css', '')
+    ab.registerStyleSheetContent('comp.css', '')
+    const appended: number[] = []
+    const disabled: number[] = []
+    const backendCtx = ab._$
+    const origAppend = backendCtx.appendStyleSheetPath.bind(backendCtx)
+    const origDisable = backendCtx.disableStyleSheet.bind(backendCtx)
+    backendCtx.appendStyleSheetPath = (path, scope) => {
+      const idx = origAppend(path, scope)
+      appended.push(idx)
+      return idx
+    }
+    backendCtx.disableStyleSheet = (index) => {
+      disabled.push(index)
+      origDisable(index)
+    }
+
+    const root = ab.createRoot('body', codeSpace, 'comp')
+    expect(appended.length).toBeGreaterThan(0)
+    expect(disabled).toStrictEqual([])
+    root.release()
+    expect(disabled).toStrictEqual(appended)
+    root.release()
+    expect(disabled).toStrictEqual(appended)
+  })
 })

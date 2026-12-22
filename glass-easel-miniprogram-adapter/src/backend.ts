@@ -51,6 +51,8 @@ export class AssociatedBackend {
  */
 export class Root {
   private _$comp: glassEasel.GeneralComponent
+  private _$backendContext: glassEasel.GeneralBackendContext
+  private _$styleSheetIndices: number[]
 
   /** @internal */
   constructor(
@@ -60,6 +62,8 @@ export class Root {
     url: string,
     genericTargets?: { [key: string]: string },
   ) {
+    this._$backendContext = backendContext
+    this._$styleSheetIndices = []
     this._$comp = codeSpace
       .getComponentSpace()
       .createComponentByUrl(tagName, url, genericTargets || null, backendContext)
@@ -72,7 +76,9 @@ export class Root {
           styleIsolation === StyleIsolation.ApplyShared ||
           styleIsolation === StyleIsolation.Shared
         ) {
-          backendContext.appendStyleSheetPath(globalStyleSheet, codeSpace._$sharedStyleScope)
+          this._$styleSheetIndices.push(
+            backendContext.appendStyleSheetPath(globalStyleSheet, codeSpace._$sharedStyleScope),
+          )
         }
       }
     }
@@ -82,9 +88,11 @@ export class Root {
       const codeSpace = (comp.behavior.ownerSpace as any).__wxCodeSpace as CodeSpace | undefined
       const path = codeSpace?.getStyleSheet(comp.is)
       if (path !== undefined) {
-        backendContext.appendStyleSheetPath(
-          path,
-          styleScope ?? glassEasel.StyleScopeManager.globalScope(),
+        this._$styleSheetIndices.push(
+          backendContext.appendStyleSheetPath(
+            path,
+            styleScope ?? glassEasel.StyleScopeManager.globalScope(),
+          ),
         )
       }
     }
@@ -124,6 +132,10 @@ export class Root {
    * This also triggers `detached` lifetimes for components.
    */
   release() {
+    for (let i = 0; i < this._$styleSheetIndices.length; i += 1) {
+      this._$backendContext.disableStyleSheet(this._$styleSheetIndices[i]!)
+    }
+    this._$styleSheetIndices = []
     glassEasel.Element.pretendDetached(this._$comp)
     this._$comp.destroyBackendElement()
   }
