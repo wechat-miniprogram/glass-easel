@@ -613,10 +613,10 @@ describe('selector query', () => {
                   expect(typeof res.bottom).toBe('number')
                   expect(typeof res.width).toBe('number')
                   expect(typeof res.height).toBe('number')
-                  expect(typeof res.scrollLeft).toBe('number')
-                  expect(typeof res.scrollTop).toBe('number')
-                  expect(typeof res.scrollWidth).toBe('number')
-                  expect(typeof res.scrollHeight).toBe('number')
+                  expect(res.scrollLeft).toBe(12)
+                  expect(res.scrollTop).toBe(34)
+                  expect(res.scrollWidth).toBe(500)
+                  expect(res.scrollHeight).toBe(1200)
                   expect(res.p).toBe(undefined)
                   resolve(undefined)
                 },
@@ -628,6 +628,9 @@ describe('selector query', () => {
 
       const ab = env.associateBackend()
       const root = ab.createRoot('body', codeSpace, 'path/to/comp')
+      root.getComponent().getScrollOffset = (cb) => {
+        cb({ scrollLeft: 12, scrollTop: 34, scrollWidth: 500, scrollHeight: 1200 })
+      }
       glassEasel.Element.pretendAttached(root.getComponent())
     }))
 

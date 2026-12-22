@@ -254,11 +254,11 @@ export class SelectorQuery {
                   while (rootComp.ownerShadowRoot) {
                     rootComp = rootComp.ownerShadowRoot.getHostNode()
                   }
-                  rootComp.getBoundingClientRect(({ left, top, width, height }) => {
-                    res.scrollLeft = left
-                    res.scrollTop = top
-                    res.scrollWidth = width
-                    res.scrollHeight = height
+                  rootComp.getScrollOffset(({ scrollLeft, scrollTop, scrollWidth, scrollHeight }) => {
+                    res.scrollLeft = scrollLeft
+                    res.scrollTop = scrollTop
+                    res.scrollWidth = scrollWidth
+                    res.scrollHeight = scrollHeight
                     done(undefined)
                   })
                 } else {
