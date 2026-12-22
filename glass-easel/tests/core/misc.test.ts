@@ -378,9 +378,15 @@ describe('component utils', () => {
       placeholders: { p: './def1' },
     })
     const def3 = componentSpace.defineComponent({ is: 'def3', using: { p: 'common/def1' } })
+    const defGenLeaf = componentSpace.defineComponent({ is: 'defGenLeaf' })
+    const defGen = componentSpace.defineComponent({
+      is: 'defGen',
+      using: { leaf: defGenLeaf },
+    })
     const def4 = componentSpace.defineComponent({
       is: 'def4',
       using: { 'p-a': '/common/def2', 'p-b': def3 },
+      generics: { 'g-a': { default: defGen } },
     })
     def3.prepare()
     const ret = def4.getComponentDependencies()
@@ -388,7 +394,9 @@ describe('component utils', () => {
     expect(ret).toContain(def1)
     expect(ret).toContain(def2)
     expect(ret).toContain(def3)
-    expect(ret.size).toBe(4)
+    expect(ret).toContain(defGen)
+    expect(ret).toContain(defGenLeaf)
+    expect(ret.size).toBe(6)
   })
 
   test('fallback event', () => {
