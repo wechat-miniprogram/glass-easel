@@ -928,6 +928,18 @@ export class Behavior<
           rec(dep.behavior as GeneralBehavior)
         }
       }
+      if (beh._$genericDefaults) {
+        const genericKeys = Object.keys(beh._$genericDefaults)
+        for (let i = 0; i < genericKeys.length; i += 1) {
+          const k = genericKeys[i]!
+          const dep = beh._$genericDefaults[k]
+          if (!dep || typeof dep === 'string') continue
+          if (!ret.has(dep)) {
+            ret.add(dep)
+            rec(dep.behavior as GeneralBehavior)
+          }
+        }
+      }
     }
     rec(this.general())
     if (genericTargets) {
