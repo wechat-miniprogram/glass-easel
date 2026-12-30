@@ -16,6 +16,8 @@ import type {
   StyleScopeManager,
   templateEngine,
   typeUtils,
+  TouchEventType,
+  TouchInfo,
 } from 'glass-easel'
 import { type Channel } from './message_channel'
 import { replayShadowBackend } from './replay'
@@ -738,6 +740,10 @@ export class ShadowSyncBackendContext implements GlassEaselBackend.Context {
     this.channel.elementFromPoint(left, top, (elementId) => {
       cb(elementId ? (this._elementIdMap[elementId]!.__wxElement as Element) : null)
     })
+  }
+
+  dispatchEvent(type: TouchEventType, touchInfos: TouchInfo[]): void {
+    this.channel.dispatchEvent(type, touchInfos)
   }
 
   _genElementId() {

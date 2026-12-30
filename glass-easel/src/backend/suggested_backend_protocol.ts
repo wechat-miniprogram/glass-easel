@@ -12,6 +12,8 @@ import {
   type ResizeObserverMode,
   type ResizeStatus,
   type ScrollOffset,
+  type TouchEventType,
+  type TouchInfo,
 } from './shared'
 
 interface GetWrapper<T> {
@@ -104,6 +106,8 @@ export interface Context<Ctx, Elem> {
   onThemeChange(cb: (res: { theme: string }) => void): void
 
   elementFromPoint(left: number, top: number, cb: (node: GlassEaselElement | null) => void): void
+
+  dispatchEvent(type: TouchEventType, touchInfos: TouchInfo[]): void
 
   createMediaQueryObserver(
     status: MediaQueryStatus,

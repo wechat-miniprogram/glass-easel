@@ -31,6 +31,7 @@ export const enum ChannelEventType {
   CREATE_RESIZE_OBSERVER,
   RESIZE_OBSERVER_CALLBACK,
   DISCONNECT_OBSERVER,
+  DISPATCH_EVENT,
   ELEMENT_FROM_POINT,
   ELEMENT_FROM_POINT_CALLBACK,
 
@@ -412,6 +413,7 @@ export type ChannelEventHandlers = {
     event: string,
     elementId: number | null,
   ) => void
+  [ChannelEventType.DISPATCH_EVENT]: (type: string, touchInfos: string) => void
   [ChannelEventType.STOP_OVERLAY_INSPECT]: () => void
   [ChannelEventType.TRIGGER_NATIVE_EVENT]: (
     elementId: number,
@@ -475,6 +477,7 @@ export const ARITY = {
   [ChannelEventType.DISCONNECT_OBSERVER]: 1,
   [ChannelEventType.ELEMENT_FROM_POINT]: 3,
   [ChannelEventType.ELEMENT_FROM_POINT_CALLBACK]: 2,
+  [ChannelEventType.DISPATCH_EVENT]: 2,
 
   [ChannelEventType.CREATE_ELEMENT]: 4,
   [ChannelEventType.CREATE_COMPONENT]: 10,

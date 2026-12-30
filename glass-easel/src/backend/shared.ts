@@ -11,6 +11,18 @@ export const enum BackendMode {
   Domlike = 3,
 }
 
+export type TouchEventType = 'touchstart' | 'touchmove' | 'touchend' | 'touchcancel'
+
+export type TouchInfo = {
+  identifier: number
+  clientX: number
+  clientY: number
+  force?: number
+  radiusX?: number
+  radiusY?: number
+  rotationAngle?: number
+}
+
 export type BoundingClientRect = {
   left: number
   top: number

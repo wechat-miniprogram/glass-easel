@@ -18,6 +18,8 @@ import type {
   composedBackend,
   domlikeBackend,
   backend as shadowBackend,
+  TouchEventType,
+  TouchInfo,
 } from 'glass-easel'
 import { getNodeId } from './message_channel'
 import { EmptyTemplateEngine } from './template_engine'
@@ -214,6 +216,10 @@ export class ViewController {
     _backendContext.elementFromPoint(x, y, (element) => {
       cb(element ? findMarkedElementParent(element) : null)
     })
+  }
+
+  dispatchEvent(type: TouchEventType, touchInfos: TouchInfo[]): void {
+    this._backendContext.dispatchEvent?.(type, touchInfos)
   }
 
   createElement(logicalName: string, stylingName: string, ownerShadowRoot: ShadowRoot): Element {
