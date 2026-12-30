@@ -3,7 +3,6 @@ import { type EventBubbleStatus, type EventOptions } from '../event'
 import { type Node as GlassEaselNode } from '../node'
 import {
   type BoundingClientRect,
-  type DispatchEventInfo,
   type GetAllComputedStylesResponses,
   type GetInheritedRulesResponses,
   type GetMatchedRulesResponses,
@@ -106,7 +105,7 @@ export interface Context<Ctx, Elem> {
 
   elementFromPoint(left: number, top: number, cb: (node: GlassEaselElement | null) => void): void
 
-  dispatchEvent<T extends string = string>(type: T, infos: DispatchEventInfo<T>): void
+  dispatchEvent(type: string, infos: { [x: string]: unknown }): void
 
   createMediaQueryObserver(
     status: MediaQueryStatus,

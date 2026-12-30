@@ -13,7 +13,6 @@
 import type {
   DataChange,
   DataValue,
-  DispatchEventInfo,
   Element,
   Event,
   EventListener,
@@ -384,7 +383,7 @@ export const MessageChannelDataSide = (
     },
     elementFromPoint: (x: number, y: number, cb: (res: number | null) => void) =>
       bridge.publish(ChannelEventType.ELEMENT_FROM_POINT, x, y, callback2id(cb)),
-    dispatchEvent: <T extends string = string>(type: T, infos: DispatchEventInfo<T>) =>
+    dispatchEvent: (type: string, infos: { [x: string]: unknown }) =>
       bridge.publish(ChannelEventType.DISPATCH_EVENT, type, JSON.stringify(infos)),
 
     createElement: (

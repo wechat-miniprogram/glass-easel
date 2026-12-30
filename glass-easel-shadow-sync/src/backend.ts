@@ -1,7 +1,6 @@
 /* eslint-disable class-methods-use-this, @typescript-eslint/consistent-type-imports */
 import type {
   BackendMode,
-  DispatchEventInfo,
   Element,
   Event,
   EventBubbleStatus,
@@ -741,7 +740,7 @@ export class ShadowSyncBackendContext implements GlassEaselBackend.Context {
     })
   }
 
-  dispatchEvent<T extends string = string>(type: T, infos: DispatchEventInfo<T>): void {
+  dispatchEvent(type: string, infos: { [x: string]: unknown }): void {
     this.channel.dispatchEvent(type, infos)
   }
 

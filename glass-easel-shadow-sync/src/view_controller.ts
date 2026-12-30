@@ -3,7 +3,6 @@ import type {
   BehaviorBuilder,
   ComponentSpace,
   DataChange,
-  DispatchEventInfo,
   Element,
   EventListener,
   EventMutLevel,
@@ -217,7 +216,7 @@ export class ViewController {
     })
   }
 
-  dispatchEvent<T extends string = string>(type: T, infos: DispatchEventInfo<T>): void {
+  dispatchEvent(type: string, infos: { [x: string]: unknown }): void {
     this._backendContext.dispatchEvent?.(type, infos)
   }
 
