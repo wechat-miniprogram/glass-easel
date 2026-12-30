@@ -12,6 +12,7 @@ export {
   ScrollOffset,
   CSSProperty,
   CSSRule,
+  DispatchEventInfo,
   TouchEventType,
   TouchInfo,
 } from './backend'

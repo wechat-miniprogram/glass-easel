@@ -3,6 +3,7 @@ import type {
   BehaviorBuilder,
   ComponentSpace,
   DataChange,
+  DispatchEventInfo,
   Element,
   EventListener,
   EventMutLevel,
@@ -18,8 +19,6 @@ import type {
   composedBackend,
   domlikeBackend,
   backend as shadowBackend,
-  TouchEventType,
-  TouchInfo,
 } from 'glass-easel'
 import { getNodeId } from './message_channel'
 import { EmptyTemplateEngine } from './template_engine'
@@ -218,8 +217,8 @@ export class ViewController {
     })
   }
 
-  dispatchEvent(type: TouchEventType, touchInfos: TouchInfo[]): void {
-    this._backendContext.dispatchEvent?.(type, touchInfos)
+  dispatchEvent<T extends string = string>(type: T, infos: DispatchEventInfo<T>): void {
+    this._backendContext.dispatchEvent?.(type, infos)
   }
 
   createElement(logicalName: string, stylingName: string, ownerShadowRoot: ShadowRoot): Element {

@@ -13,12 +13,12 @@
 import type {
   DataChange,
   DataValue,
+  DispatchEventInfo,
   Element,
   Event,
   EventListener,
   EventOptions,
   GeneralComponent,
-  TouchEventType,
   backend as GlassEaselBackend,
   Node,
   ShadowRoot,
@@ -384,8 +384,8 @@ export const MessageChannelDataSide = (
     },
     elementFromPoint: (x: number, y: number, cb: (res: number | null) => void) =>
       bridge.publish(ChannelEventType.ELEMENT_FROM_POINT, x, y, callback2id(cb)),
-    dispatchEvent: (type: string, touchInfos: unknown) =>
-      bridge.publish(ChannelEventType.DISPATCH_EVENT, type, JSON.stringify(touchInfos)),
+    dispatchEvent: <T extends string = string>(type: T, infos: DispatchEventInfo<T>) =>
+      bridge.publish(ChannelEventType.DISPATCH_EVENT, type, JSON.stringify(infos)),
 
     createElement: (
       id: number,
@@ -944,8 +944,8 @@ export const MessageChannelViewSide = (
         bridge.publish(ChannelEventType.ELEMENT_FROM_POINT_CALLBACK, callbackId, nodeId)
       })
     },
-    [ChannelEventType.DISPATCH_EVENT]: (type, touchInfos) => {
-      controller.dispatchEvent(type as TouchEventType, JSON.parse(touchInfos))
+    [ChannelEventType.DISPATCH_EVENT]: (type, infos) => {
+      controller.dispatchEvent(type, JSON.parse(infos))
     },
     [ChannelEventType.CREATE_ELEMENT]: (id, logicalName, stylingName, ownerShadowRootId) => {
       const node = (nodeMap[id] = controller.createElementOrComponent(

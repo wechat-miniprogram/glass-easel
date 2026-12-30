@@ -3,6 +3,7 @@ import { type EventBubbleStatus, type EventOptions } from '../event'
 import { type Node as GlassEaselNode } from '../node'
 import {
   type BoundingClientRect,
+  type DispatchEventInfo,
   type GetAllComputedStylesResponses,
   type GetInheritedRulesResponses,
   type GetMatchedRulesResponses,
@@ -12,8 +13,6 @@ import {
   type ResizeObserverMode,
   type ResizeStatus,
   type ScrollOffset,
-  type TouchEventType,
-  type TouchInfo,
 } from './shared'
 
 interface GetWrapper<T> {
@@ -107,7 +106,7 @@ export interface Context<Ctx, Elem> {
 
   elementFromPoint(left: number, top: number, cb: (node: GlassEaselElement | null) => void): void
 
-  dispatchEvent(type: TouchEventType, touchInfos: TouchInfo[]): void
+  dispatchEvent<T extends string = string>(type: T, infos: DispatchEventInfo<T>): void
 
   createMediaQueryObserver(
     status: MediaQueryStatus,

@@ -413,7 +413,7 @@ export type ChannelEventHandlers = {
     event: string,
     elementId: number | null,
   ) => void
-  [ChannelEventType.DISPATCH_EVENT]: (type: string, touchInfos: string) => void
+  [ChannelEventType.DISPATCH_EVENT]: (type: string, infos: string) => void
   [ChannelEventType.STOP_OVERLAY_INSPECT]: () => void
   [ChannelEventType.TRIGGER_NATIVE_EVENT]: (
     elementId: number,

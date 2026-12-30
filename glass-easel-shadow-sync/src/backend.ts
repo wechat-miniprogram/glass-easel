@@ -1,6 +1,7 @@
 /* eslint-disable class-methods-use-this, @typescript-eslint/consistent-type-imports */
 import type {
   BackendMode,
+  DispatchEventInfo,
   Element,
   Event,
   EventBubbleStatus,
@@ -16,8 +17,6 @@ import type {
   StyleScopeManager,
   templateEngine,
   typeUtils,
-  TouchEventType,
-  TouchInfo,
 } from 'glass-easel'
 import { type Channel } from './message_channel'
 import { replayShadowBackend } from './replay'
@@ -742,8 +741,8 @@ export class ShadowSyncBackendContext implements GlassEaselBackend.Context {
     })
   }
 
-  dispatchEvent(type: TouchEventType, touchInfos: TouchInfo[]): void {
-    this.channel.dispatchEvent(type, touchInfos)
+  dispatchEvent<T extends string = string>(type: T, infos: DispatchEventInfo<T>): void {
+    this.channel.dispatchEvent(type, infos)
   }
 
   _genElementId() {

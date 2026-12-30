@@ -23,6 +23,10 @@ export type TouchInfo = {
   rotationAngle?: number
 }
 
+export type DispatchEventInfo<T extends string = string> = T extends TouchEventType
+  ? { touches: TouchInfo[] }
+  : { [x: string]: unknown }
+
 export type BoundingClientRect = {
   left: number
   top: number
