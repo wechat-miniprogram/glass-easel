@@ -216,6 +216,10 @@ export class ViewController {
     })
   }
 
+  dispatchEvent(type: string, infos: { [x: string]: unknown }): void {
+    this._backendContext.dispatchEvent?.(type, infos)
+  }
+
   createElement(logicalName: string, stylingName: string, ownerShadowRoot: ShadowRoot): Element {
     const elem = ownerShadowRoot.createNativeNodeWithInit(logicalName, stylingName, undefined)
     return elem

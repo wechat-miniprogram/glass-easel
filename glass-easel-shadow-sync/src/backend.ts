@@ -740,6 +740,10 @@ export class ShadowSyncBackendContext implements GlassEaselBackend.Context {
     })
   }
 
+  dispatchEvent(type: string, infos: { [x: string]: unknown }): void {
+    this.channel.dispatchEvent(type, infos)
+  }
+
   _genElementId() {
     return this._elementIdGen.gen()
   }

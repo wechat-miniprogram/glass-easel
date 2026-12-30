@@ -105,6 +105,8 @@ export interface Context<Ctx, Elem> {
 
   elementFromPoint(left: number, top: number, cb: (node: GlassEaselElement | null) => void): void
 
+  dispatchEvent(type: string, infos: { [x: string]: unknown }): void
+
   createMediaQueryObserver(
     status: MediaQueryStatus,
     listener: (res: { matches: boolean }) => void,
